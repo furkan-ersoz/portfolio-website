@@ -1,0 +1,163 @@
+---
+title: 'Turning the Knob on a Spectrogram'
+date: 2026-12-02
+summary: In a DSP class, a spectrogram is a picture you compute, look at, and compare from memory. I ported the sms-tools models to C++ and JUCE so you can turn a parameter and watch and hear the analysis change while the sound keeps playing.
+tags: [DSP, Spectral Modeling, sms-tools, JUCE, Real-Time Audio]
+cover: ./turning-the-knob-on-a-spectrogram.jpg
+coverAlt: The RTAnalSynth window, with model tabs at the top, parameter sliders on the left and a spectrogram of a piano recording with clear horizontal harmonic lines
+---
+
+import Video from '../../components/Video.astro';
+
+In the audio signal processing course, the spectral models come with a small GUI from [sms-tools](https://github.com/MTG/sms-tools), the teaching toolkit by Xavier Serra and the Music Technology Group at UPF. You choose a sound, set a window size, press *Compute*, and a few seconds later you get a plot and a sound to listen to. Then you change one number and do it again.
+
+By the third try you are comparing a picture with your memory of a picture. That's a problem, because almost everything the course wants you to understand is about *change*: what happens to the image when the window gets longer, when the threshold goes up, when the model is allowed fewer harmonics. A static plot hides exactly that.
+
+So I built **RTAnalSynth**. It has the same models, parameters, labels and defaults as the sms-tools GUI, but runs in real time. The sound plays in a loop. When you move a slider, the whole file is analysed and resynthesised again in the background, and the new result replaces the old one without a gap. The spectrogram, the tracks and the sound change while your hand is still on the knob.
+
+Everything below is recorded from the app itself, with the audio it actually played. Turn the sound on.
+
+## Window size, while you watch
+
+The first thing every DSP student learns about the STFT: a long window gives good frequency resolution and poor time resolution, and a short window gives the opposite. Here is a piano recording while the window size *M* goes from 1024 down to 64 samples and then up to 4096.
+
+<Video
+  src="/video/rtanalsynth/01-stft-window.mp4"
+  poster="/video/rtanalsynth/01-stft-window.jpg"
+  caption="STFT of piano.wav. M: 1024 → 64 → 4096 (hop size H = M/4)."
+/>
+
+At *M* = 64 every note onset is a sharp vertical edge, but the harmonics melt into a single smear. At 4096 the harmonics become clean horizontal lines and the onsets go soft. Seeing the two pictures next to each other is one thing; watching one turn into the other makes the trade-off feel physical.
+
+Now listen again: **the sound doesn't change.** With enough overlap the STFT can be inverted, so all three settings give back the original almost exactly (I measured 58 to 81 dB signal-to-noise ratio against the input). The window size changes how we *look* at the sound, not the sound. Those two facts together are hard to get from screenshots.
+
+## Five experiments worth trying
+
+The STFT only shows you the sound. The other models make a *claim* about it: "this part is a set of sinusoids, the rest is noise". That's where moving a parameter becomes really instructive, because you hear the claim change.
+
+### What counts as a sinusoid?
+
+The sine model keeps every spectral peak above a magnitude threshold *t* and connects peaks across frames into tracks. Here the threshold rises from −80 dB to −30 dB and then drops to −100 dB on a frame drum (bendir).
+
+<Video
+  src="/video/rtanalsynth/02-sine-threshold.mp4"
+  poster="/video/rtanalsynth/02-sine-threshold.jpg"
+  caption="Sine model on bendir.wav. Threshold t: −80 → −30 → −100 dB."
+/>
+
+At −30 dB a single track survives, and the resynthesis shrinks to one short low tone. At −100 dB the model "explains" even the noise of the strike with many short tracks. Neither is wrong; they are different answers to the question "what is a sinusoid here?"
+
+### A voice, one harmonic at a time
+
+The harmonic model first estimates the fundamental frequency, then only keeps peaks near its multiples. Below, the maximum number of harmonics goes from 100 down to 1 and back up to 40 on a sung phrase.
+
+<Video
+  src="/video/rtanalsynth/03-harmonic-nh.mp4"
+  poster="/video/rtanalsynth/03-harmonic-nh.jpg"
+  caption="Harmonic model on vignesh.wav. Number of harmonics: 100 → 1 → 40."
+/>
+
+With one harmonic the voice becomes a pure tone that still follows the melody: the pitch is in the fundamental, the vowel is in the harmonics above it. You can hear the vowels come back one by one.
+
+### Noise as a shape
+
+The stochastic model throws the exact spectrum away and keeps only a smooth envelope. The decimation factor *stocf* sets how smooth: a small value keeps only a few points of the envelope, 1 keeps all of them.
+
+<Video
+  src="/video/rtanalsynth/04-stochastic-stocf.mp4"
+  poster="/video/rtanalsynth/04-stochastic-stocf.jpg"
+  caption="Stochastic model on ocean.wav. stocf: 0.1 → 0.005 → 1."
+/>
+
+Waves are a good test: even a very rough envelope keeps them recognisable as the sea. That's the point of the model: for noise, the overall shape of the spectrum is most of what we hear.
+
+### Listen to what the model leaves behind
+
+The harmonic-plus-residual model splits a sound into harmonics and everything else. The mixer can solo each part. Here a saxophone phrase plays first in full, then only the residual, then only the harmonics.
+
+<Video
+  src="/video/rtanalsynth/05-hpr-parts.mp4"
+  poster="/video/rtanalsynth/05-hpr-parts.jpg"
+  caption="HPR model on sax-phrase-short.wav. Full → residual only → harmonics only → threshold sweep."
+/>
+
+The residual is mostly breath and noise; the harmonics alone sound cleaner and a little synthetic. Together they are the saxophone again. For any model there is also an *input − output* button, which plays exactly what the model misses.
+
+### One sound, five pictures
+
+Finally, the same drum through five models: STFT, Sine, Sine + Residual (SPR), Sine + Stochastic (SPS) and Stochastic. Each one draws a different "spectrogram", because each one keeps a different part of the sound.
+
+<Video
+  src="/video/rtanalsynth/06-one-sound.mp4"
+  poster="/video/rtanalsynth/06-one-sound.jpg"
+  caption="bendir.wav through STFT, Sine, SPR, SPS and Stochastic, all at sms-tools default parameters."
+/>
+
+## Comparing two settings
+
+Memory is still the weak point when you want to compare settings carefully. The *Capture* button freezes the current spectrogram, its parameters and the exact sound it made (including the mix) into a separate window. Open two, play each, and compare side by side.
+
+![Two capture windows of the piano STFT: on the left M = 64, with sharp onsets and no visible harmonics; on the right M = 4096, with clear harmonic lines and blurred onsets](./turning-the-knob-on-a-spectrogram/captures.jpg)
+<p class="caption">Two captures of the same piano recording: M = 64 (left) and M = 4096 (right).</p>
+
+## How it keeps up: the audio thread never waits
+
+A real-time audio program has one strict rule. The audio thread has to deliver a new block of samples every few milliseconds (here 512 samples at 48 kHz, one block every 10.7 ms), and if it is ever late you hear a click. So it must never wait for anything: no locks, no memory allocation, and certainly no spectral analysis.
+
+The analysis therefore runs somewhere else. The app uses three threads:
+
+- **The UI thread** receives your knob moves. It doesn't start a render for each one: the first move opens a 120 ms window, later moves just overwrite the request, and when the window closes only the latest settings are sent on.
+- **The render worker** analyses and resynthesises the *whole file* with those settings. If newer settings arrive while it is working, the current job is cancelled. It also caches every stage, so changing the threshold reuses the spectra that were already computed.
+- **The audio thread** keeps playing the loop. When a new result is ready, it takes it over with a single atomic pointer swap and crossfades from the old result over 30 ms, at the same position in the loop.
+
+The animation below is a real log from the recordings above, slowed down eight times. The yellow ticks are knob moves, the blue bars are complete renders of the 3.9 s piano file, and the green blocks are the audio thread doing its job.
+
+<Video
+  src="/video/rtanalsynth/07-threads-timeline.mp4"
+  poster="/video/rtanalsynth/07-threads-timeline.jpg"
+  loop
+  caption="Thread timeline during the STFT window sweep, from the app's own log (slowed down 8×)."
+/>
+
+A render of the whole file takes about as long as one to three audio blocks: the analysis runs 100 to 300 times faster than the sound plays. Over the two minutes of recording, 1,950 parameter changes became 335 renders (9 of them cancelled), and the audio thread delivered 12,376 blocks. The longest gap between two blocks was 10.83 ms, against a nominal 10.67 ms.
+
+| Model, sound (length), knob | Render | + image, buffers |
+|---|---|---|
+| Sine, bendir (3.2 s), threshold | 3.4 ms | 9.7 ms |
+| Harmonic, vignesh (3.1 s), harmonics | 2.4 ms | 11.5 ms |
+| HPR, sax (3.2 s), threshold | 9.0 ms | 16.0 ms |
+| Stochastic, ocean (6.4 s), stocf | 16.0 ms | 24.2 ms |
+| STFT, piano (3.9 s), window size | 26.7 ms | 32.2 ms |
+
+<p class="caption">Median time to process the whole file, from the recording session (Apple M2). "+ image, buffers" adds drawing the spectrogram and preparing the playback buffers. The sine and harmonic models are fast here because a threshold or harmonics change reuses the cached spectra; an STFT window change recomputes everything.</p>
+
+## The window at a glance
+
+![The RTAnalSynth window with numbered callouts](./turning-the-knob-on-a-spectrogram/interface.jpg)
+
+1. **Models:** the eight sms-tools models, each with its default sound one click away.
+2. **Sound:** browse or drop any WAV, AIFF or FLAC file (stereo is mixed to mono, as in sms-tools).
+3. **Parameters:** generated from each model's sms-tools parameter list, with the original labels and defaults. Ranges adapt to each other (the FFT size always stays a power of two above the window size), and labels turn yellow when a setting breaks a rule of thumb, such as a window too short to separate the harmonics.
+4. **Display:** which spectrogram to show behind the tracks, maximum frequency, colour map, dB range, and the "sweep" that marks where the new result has arrived.
+5. **Waveforms:** input and resynthesis; click anywhere to jump.
+6. **Spectrogram and tracks.**
+7. **Mix:** gain, solo and mute for each part, dry/wet, A/B against the original, and *input − output*.
+8. **Capture, MIDI Learn and analysis backend.** Every control can be mapped to a MIDI knob (right-click it), so you can turn real knobs instead of dragging sliders. The backend menu switches between my port of sms-tools and Essentia's own implementation, for comparison.
+
+The status bar at the bottom shows how long each stage of the last render took.
+
+## Built on sms-tools
+
+All of the models, parameters and the original interface come from Xavier Serra's sms-tools and the *Audio Signal Processing for Music Applications* course. My part is a function-by-function C++ port of that code and the real-time JUCE application around it. Each C++ function names the Python function it comes from, and the port is checked against sms-tools itself with golden tests. This is an independent project, not affiliated with MTG/UPF. If you want to learn spectral modeling, start with the original.
+
+For now RTAnalSynth is built as a standalone app, because that's the simplest way to use it in a class or at home. It also compiles as a VST3/AU plugin, and turning it into a proper tool inside a DAW is the next step.
+
+The code, with build instructions, is on [GitHub](https://github.com/furkan-ersoz/real-time-analysis-synthesis-juce) under AGPLv3, the same licence as sms-tools.
+
+## Sources
+
+<ol class="sources">
+  <li>Serra, X. <a href="https://github.com/MTG/sms-tools">sms-tools</a>: spectral modeling synthesis tools, Music Technology Group, Universitat Pompeu Fabra.</li>
+  <li>Serra, X., Smith, J. O. (1990). Spectral Modeling Synthesis: A Sound Analysis/Synthesis System Based on a Deterministic plus Stochastic Decomposition. <em>Computer Music Journal</em>, 14(4).</li>
+  <li>The example sounds are the sms-tools default sounds by Xavier Serra (freesound.org pack <em>xserra</em>), CC BY 4.0.</li>
+</ol>

@@ -1,19 +1,32 @@
 ---
 // A video player for MDX:  <Video src="/video/demo.mp4" caption="Plugin demo" />
 // Put the file in public/video/…  (For YouTube, use <YouTube id="…" /> instead.)
+// Optional: poster="/video/demo.jpg" (still shown before playing),
+//           loop (plays muted on repeat by itself, for silent animations).
 import { withBase } from '../lib/url';
 
 interface Props {
   src: string;
   caption?: string;
+  poster?: string;
+  loop?: boolean;
 }
-const { src, caption } = Astro.props;
+const { src, caption, poster, loop = false } = Astro.props;
 const url = withBase(src);
+const posterUrl = poster ? withBase(poster) : undefined;
 ---
 
 <figure>
-  <video controls preload="metadata" playsinline src={url}>
-    <a href={url}>Download video</a>
-  </video>
+  {
+    loop ? (
+      <video controls autoplay muted loop playsinline preload="metadata" poster={posterUrl} src={url}>
+        <a href={url}>Download video</a>
+      </video>
+    ) : (
+      <video controls preload="metadata" playsinline poster={posterUrl} src={url}>
+        <a href={url}>Download video</a>
+      </video>
+    )
+  }
   {caption && <figcaption>{caption}</figcaption>}
 </figure>
