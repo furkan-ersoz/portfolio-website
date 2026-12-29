@@ -6,9 +6,9 @@ import { withBase } from '../../lib/url';
 const STEPS = [
   { name: 'OSC A', text: 'Basic table halfway between its waves, 14 cents of unison, no filter. The volume envelope only opens and closes.' },
   { name: 'OSC B', text: 'PWM table, one octave below, 4 cents sharp and 4 dB quieter.' },
-  { name: 'Filter', text: '24 dB low-pass at 620 Hz with 38 % resonance and 4 dB of drive; higher notes open it by 40 %.' },
+  { name: 'Filter', text: '24 dB low-pass at 620 Hz with 38 % resonance and 4 dB of drive; with 40 % key tracking, higher notes open it further.' },
   { name: 'Envelopes', text: 'ENV 1 turns the steady tone into a pluck: 520 ms decay to 18 %. ENV 2 opens the cutoff and closes it again in 300 ms.' },
-  { name: 'LFOs', text: 'LFO 1 moves the cutoff once in 2.4 seconds. LFO 2 sweeps the position of OSC A 5.2 times a second.' },
+  { name: 'LFOs', text: 'LFO 1 moves the cutoff up and down once every 2.4 seconds. LFO 2 sweeps the position of OSC A 5.2 times a second.' },
   { name: 'Effects', text: 'Delay at 375 ms with 42 % feedback, then a 2.6 second reverb.' },
 ];
 const BOX = [

@@ -24,9 +24,9 @@ const pitch = (n: number) => ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', '
 const facts = (s: Sound) => `${s.db.toFixed(1)} dB from the target. Best of 16 random patches: ${s.random_best.toFixed(1)} dB. ${s.detected < 0 ? 'No clear pitch found, searched at C4.' : `Searched at ${pitch(s.note)}.`}`;
 const credit = (s: Sound) =>
   s.group === 'real'
-    ? { text: `“${s.title}” by ${s.author}, ${s.licence}. Changed: first 4 seconds, mono, level.`, url: s.url }
+    ? { text: `“${s.title}” by ${s.author}, ${s.licence}. Changed: 4 seconds from the first sound, mono, level.`, url: s.url }
     : s.group === 'nsynth'
-      ? { text: `NSynth test set, note ${s.title}, Google Magenta, CC BY 4.0. Changed: level.`, url: 'https://magenta.tensorflow.org/datasets/nsynth' }
+      ? { text: `NSynth test set, note ${s.title}, Google Magenta, CC BY 4.0. Changed: resampled, level.`, url: 'https://magenta.tensorflow.org/datasets/nsynth' }
       : { text: 'Rendered by the synth from a random patch the model has never seen.', url: '' };
 const label = (s: Sound) => (s.rank ? { best: 'Best', '25 %': '25 %', median: 'Median', '75 %': '75 %', worst: 'Worst' }[s.rank] + (s.family ? ` · ${s.family}` : '') : s.title);
 ---
