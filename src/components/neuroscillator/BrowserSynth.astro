@@ -1,0 +1,387 @@
+---
+// The plugin's engine as WebAssembly: keyboard, presets, Random and eight knobs. Nothing is fetched before the click.
+import './nf.css';
+import { withBase } from '../../lib/url';
+interface Props {
+  kilobytes: number;
+}
+const { kilobytes } = Astro.props;
+const WHITE = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16];
+const BLACK: [number, number][] = [[1, 1], [3, 2], [6, 4], [8, 5], [10, 6], [13, 8], [15, 9]];
+const KEY: Record<number, string> = { 0: 'A', 1: 'W', 2: 'S', 3: 'E', 4: 'D', 5: 'F', 6: 'T', 7: 'G', 8: 'Y', 9: 'H', 10: 'U', 11: 'J', 12: 'K', 13: 'O', 14: 'L', 15: 'P', 16: ';' };
+const NAME = ['C', 'C sharp', 'D', 'D sharp', 'E', 'F', 'F sharp', 'G', 'G sharp', 'A', 'A sharp', 'B'];
+const CHARACTERS = ['Random', 'DataGen', 'Bass', 'Lead', 'Pad'];
+---
+
+<figure class="nf bsynth" data-base={withBase('/neuroscillator/synth/')}>
+  <div class="b-start">
+    <button type="button" class="nf-play" data-load>Start the synth ({kilobytes} KB)</button>
+    <span>Downloads the engine and starts it. No install.</span>
+  </div>
+  <div class="b-body" hidden>
+    <div class="b-top">
+      <label>Preset <select data-preset></select></label>
+      <canvas width="320" height="88" aria-hidden="true"></canvas>
+    </div>
+    <div class="nf-row" role="group" aria-label="Draw a random patch">
+      <button type="button" class="nf-play" data-roll>Randomise</button>
+      {CHARACTERS.map((c, i) => <button type="button" data-character={i} aria-pressed={i === 2 ? 'true' : 'false'}>{c}</button>)}
+    </div>
+    <p class="b-name" aria-live="polite"></p>
+    <div class="b-knobs"></div>
+    <div class="nf-row b-octave">
+      <button type="button" data-octave="-1" aria-label="Octave down">Octave −</button>
+      <span aria-live="polite" data-range></span>
+      <button type="button" data-octave="1" aria-label="Octave up">Octave +</button>
+    </div>
+    <div class="b-keys">
+      {WHITE.map((k) => <button type="button" class="white" data-key={k} aria-label={NAME[k % 12]}><span aria-hidden="true">{KEY[k]}</span></button>)}
+      {BLACK.map(([k, at]) => <button type="button" class="black" data-key={k} style={`left:${at * 10}%`} aria-label={NAME[k % 12]}><span aria-hidden="true">{KEY[k]}</span></button>)}
+    </div>
+  </div>
+  <p class="nf-status" role="status"></p>
+  <figcaption><slot /></figcaption>
+</figure>
+
+<script>
+  import { openAudio, takeTurn, volumeNow } from '../../scripts/play-note';
+  import { MUTED } from '../../scripts/sample-player';
+
+  const KNOBS = ['osc_a_position', 'filter_cutoff', 'filter_resonance', 'env1_attack', 'env1_release', 'lfo1_amount', 'delay_mix', 'reverb_mix'];
+  const COMPUTER = ['KeyA', 'KeyW', 'KeyS', 'KeyE', 'KeyD', 'KeyF', 'KeyT', 'KeyG', 'KeyY', 'KeyH', 'KeyU', 'KeyJ', 'KeyK', 'KeyO', 'KeyL', 'KeyP', 'Semicolon'];
+  const duck = (on: boolean) => window.dispatchEvent(new CustomEvent('figure-sound', { detail: on }));
+
+  function setup(fig: HTMLElement) {
+    fig.dataset.ready = '';
+    const $ = <T extends HTMLElement = HTMLElement>(q: string) => fig.querySelector<T>(q)!;
+    const status = $('.nf-status');
+    const start = $<HTMLButtonElement>('[data-load]');
+    start.addEventListener('click', async () => {
+      const ctx = openAudio(); // inside the click, or the browser keeps it silent
+      if (!ctx?.audioWorklet) return void (status.textContent = 'This browser cannot run the synth.');
+      start.disabled = true;
+      start.textContent = '… Loading';
+      status.textContent = '';
+      try {
+        await run(ctx);
+        $('.b-start').hidden = true;
+        $('.b-body').hidden = false;
+        $('.b-body').dispatchEvent(new Event('shown'));
+      } catch {
+        start.disabled = false;
+        start.textContent = 'Try again';
+        status.textContent = 'The synth could not be loaded.';
+      }
+    });
+
+    async function run(ctx: AudioContext) {
+      const base = fig.dataset.base!;
+      const [bytes] = await Promise.all([
+        fetch(`${base}synthv4.wasm`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(r.status))),
+        ctx.audioWorklet.addModule(`${base}worklet.js`),
+      ]);
+      const none = new Proxy({}, { get: () => () => 0 });
+      const x = (await WebAssembly.instantiate(bytes, new Proxy({}, { get: () => none }) as WebAssembly.Imports)).instance.exports as Record<string, any>;
+      x._initialize?.();
+      const word = (at: number) => {
+        const b = new Uint8Array(x.memory.buffer);
+        return new TextDecoder().decode(b.slice(at, b.indexOf(0, at)));
+      };
+      const ids = Array.from({ length: x.params() }, (_, i) => word(x.paramId(i)));
+      const node = new AudioWorkletNode(ctx, 'synth-v4', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { bytes } });
+      await new Promise<void>((done, fail) => {
+        node.port.onmessage = () => done();
+        node.onprocessorerror = () => fail(new Error('worklet'));
+        window.setTimeout(() => fail(new Error('timeout')), 15000);
+      });
+      const volume = new GainNode(ctx, { gain: 0 });
+      const analyser = new AnalyserNode(ctx, { fftSize: 1024 });
+      node.connect(volume).connect(ctx.destination);
+      node.connect(analyser);
+      const worker = new Worker(`${base}patches.js`);
+      worker.postMessage({ bytes });
+
+      let values = new Float32Array(ids.length);
+      let octave = 48;
+      let character = 2;
+      let quiet = 0;
+      const held = new Map<string, number>(); // what holds the note (a finger, a key) → note
+      const send = (m: object) => node.port.postMessage(m);
+
+      const knobs = $('.b-knobs');
+      const sliders = KNOBS.map((id) => {
+        const i = ids.indexOf(id);
+        const label = document.createElement('label');
+        label.innerHTML = '<span></span><input type="range" min="0" max="1" step="0.001" /><output></output>';
+        label.querySelector('span')!.textContent = { osc_a_position: 'Osc A position', filter_cutoff: 'Cutoff', filter_resonance: 'Resonance', env1_attack: 'Attack', env1_release: 'Release', lfo1_amount: 'LFO 1 amount', delay_mix: 'Delay', reverb_mix: 'Reverb' }[id]!;
+        const input = label.querySelector('input')!;
+        const show = () => {
+          input.value = String(x.toNorm(i, values[i]));
+          label.querySelector('output')!.textContent = word(x.toText(i, values[i]));
+        };
+        input.addEventListener('input', () => {
+          values[i] = x.toValue(i, Number(input.value));
+          label.querySelector('output')!.textContent = word(x.toText(i, values[i]));
+          send({ set: [i, values[i]] });
+        });
+        knobs.append(label);
+        return show;
+      });
+      function load(next: Float32Array<ArrayBuffer>, name: string) {
+        values = next;
+        send({ values });
+        sliders.forEach((show) => show());
+        $('.b-name').textContent = name;
+      }
+      const range = () => ($('[data-range]').textContent = `C${octave / 12 - 1} to E${octave / 12}`);
+      const presets = $<HTMLSelectElement>('[data-preset]');
+      for (let i = 0; i < x.presets(); i++) presets.add(new Option(word(x.presetName(i)), String(i)));
+      const choose = (i: number) => {
+        off();
+        octave = Math.min(72, Math.max(24, 12 * Math.floor(x.presetNote(i) / 12)));
+        range();
+        load(new Float32Array(x.memory.buffer, x.preset(i), ids.length).slice() as Float32Array<ArrayBuffer>, `Factory preset: ${word(x.presetName(i))}`);
+      };
+      presets.addEventListener('change', () => choose(Number(presets.value)));
+
+      function on(by: string, note: number) {
+        if (held.has(by)) return;
+        if (volumeNow() <= 0) return void (status.textContent = MUTED);
+        status.textContent = '';
+        openAudio();
+        takeTurn(off);
+        window.clearTimeout(quiet);
+        duck(true);
+        volume.gain.setTargetAtTime(1.4 * Math.sqrt(volumeNow()), ctx.currentTime, 0.01);
+        held.set(by, note);
+        send({ midi: [0x90, note, 100] });
+        light();
+      }
+      function release(by: string) {
+        const note = held.get(by);
+        if (note === undefined) return;
+        held.delete(by);
+        if (![...held.values()].includes(note)) send({ midi: [0x80, note, 0] });
+        light();
+        rest();
+      }
+      function off() {
+        held.clear();
+        send({ midi: [0xb0, 123, 0] });
+        light();
+        rest();
+      }
+      function rest() {
+        window.clearTimeout(quiet);
+        if (!held.size) quiet = window.setTimeout(() => duck(false), 4000);
+      }
+      const keys = [...fig.querySelectorAll<HTMLElement>('[data-key]')];
+      const light = () => keys.forEach((k) => k.toggleAttribute('data-playing', [...held.values()].includes(octave + Number(k.dataset.key))));
+
+      const board = $('.b-keys');
+      const under = (e: PointerEvent) => document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-key]');
+      const slide = (e: PointerEvent) => {
+        const by = `pointer ${e.pointerId}`;
+        const key = under(e);
+        const note = key && board.contains(key) ? octave + Number(key.dataset.key) : undefined;
+        if (held.get(by) === note) return;
+        release(by);
+        if (note !== undefined) on(by, note);
+      };
+      board.addEventListener('pointerdown', (e) => {
+        board.setPointerCapture(e.pointerId);
+        slide(e);
+      });
+      board.addEventListener('pointermove', (e) => board.hasPointerCapture(e.pointerId) && slide(e));
+      for (const end of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) board.addEventListener(end, (e) => release(`pointer ${e.pointerId}`));
+      const spot = (e: KeyboardEvent) => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return -1;
+        const focused = (e.target as HTMLElement).dataset?.key;
+        return (e.code === 'Space' || e.code === 'Enter') && focused ? Number(focused) : (e.target as HTMLElement).tagName === 'SELECT' ? -1 : COMPUTER.indexOf(e.code);
+      };
+      fig.addEventListener('keydown', (e) => {
+        const k = spot(e);
+        if (k < 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!e.repeat) on(e.code, octave + k);
+      });
+      fig.addEventListener('keyup', (e) => {
+        if (held.has(e.code)) e.preventDefault();
+        release(e.code);
+      });
+      fig.addEventListener('focusout', (e) => !fig.contains(e.relatedTarget as Node | null) && held.size && off());
+
+      fig.querySelectorAll<HTMLElement>('[data-octave]').forEach((b) =>
+        b.addEventListener('click', () => {
+          off();
+          octave = Math.min(84, Math.max(24, octave + 12 * Number(b.dataset.octave)));
+          range();
+        }),
+      );
+      const roll = $<HTMLButtonElement>('[data-roll]');
+      const draw = () => {
+        roll.disabled = true;
+        worker.postMessage({ character, seed: 1 + Math.floor(Math.random() * 1e6) });
+      };
+      worker.onmessage = ({ data }) => {
+        roll.disabled = false;
+        const name = fig.querySelector(`[data-character="${character}"]`)!.textContent!;
+        if (data.values) load(data.values, `${name}, seed ${data.seed}. The same seed gives the same patch in the plugin's code.`);
+      };
+      roll.addEventListener('click', draw);
+      fig.querySelectorAll<HTMLElement>('[data-character]').forEach((b) =>
+        b.addEventListener('click', () => {
+          character = Number(b.dataset.character);
+          fig.querySelectorAll('[data-character]').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+          octave = [48, 48, 24, 60, 48][character];
+          range();
+          draw();
+        }),
+      );
+
+      const scope = $<HTMLCanvasElement>('canvas');
+      const wave = new Float32Array(1024);
+      const g = scope.getContext('2d')!;
+      let idle = false;
+      const paint = () => {
+        if (!fig.isConnected) return;
+        requestAnimationFrame(paint);
+        analyser.getFloatTimeDomainData(wave);
+        const still = wave.every((v) => Math.abs(v) < 1e-4);
+        if (still && idle) return;
+        idle = still;
+        let from = 1; // start at an upward crossing, so the picture stands still
+        while (from < 512 && !(wave[from - 1] < 0 && wave[from] >= 0)) from++;
+        g.clearRect(0, 0, scope.width, scope.height);
+        g.strokeStyle = '#3987e5';
+        g.lineWidth = 2;
+        g.beginPath();
+        for (let i = 0; i < 512; i++) g.lineTo((i * scope.width) / 511, scope.height * (0.5 - Math.max(-0.49, Math.min(0.49, wave[from + i] * 1.2))));
+        g.stroke();
+      };
+      $('.b-body').addEventListener('shown', paint, { once: true });
+      document.addEventListener(
+        'astro:before-swap',
+        () => {
+          worker.terminate();
+          node.disconnect();
+          duck(false);
+        },
+        { once: true },
+      );
+      presets.value = '2';
+      choose(2);
+    }
+  }
+  document.addEventListener('astro:page-load', () => document.querySelectorAll<HTMLElement>('.bsynth:not([data-ready])').forEach(setup));
+</script>
+
+<style>
+  .b-start {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+  }
+  .b-start span {
+    font-size: 0.85rem;
+    color: var(--c-ink-2);
+  }
+  .b-start[hidden],
+  .b-body[hidden] {
+    display: none;
+  }
+  .b-body {
+    display: grid;
+    gap: 0.9rem;
+  }
+  .b-top {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .b-top canvas {
+    width: 160px;
+    height: 44px;
+    border: 1px solid var(--c-line);
+  }
+  select {
+    font: inherit;
+    color: var(--c-ink);
+    background: #1b1b1b;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    min-height: 2.75rem;
+    padding: 0 0.5rem;
+  }
+  .b-name {
+    font-size: 0.85rem;
+    color: var(--c-ink-2);
+  }
+  .b-knobs {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 0.1rem 1.5rem;
+  }
+  .b-knobs :global(label) {
+    display: grid;
+    grid-template-columns: 6.6rem 1fr 4.4rem;
+    gap: 0.5rem;
+    align-items: center;
+    font-size: 0.82rem;
+  }
+  .b-knobs :global(input) {
+    min-width: 0;
+    width: 100%;
+    height: 2.2rem;
+    accent-color: var(--c-blue);
+  }
+  .b-knobs :global(output) {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    color: var(--c-ink-2);
+  }
+  .b-octave {
+    justify-content: center;
+    font-size: 0.85rem;
+  }
+  .b-keys {
+    position: relative;
+    display: flex;
+    height: 150px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .b-keys button {
+    padding: 0 0 0.4rem;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    font-size: 0.72rem;
+    touch-action: none;
+  }
+  .b-keys .white {
+    flex: 1;
+    min-width: 0;
+    background: #e8e8e8;
+    color: #444;
+    border: 1px solid #111;
+  }
+  .b-keys .black {
+    position: absolute;
+    top: 0;
+    width: 6.4%;
+    height: 60%;
+    transform: translateX(-50%);
+    background: #161616;
+    color: #aaa;
+    border: 1px solid #000;
+  }
+  .b-keys button[data-playing] {
+    background: var(--c-blue);
+    color: #fff;
+  }
+</style>

@@ -1,0 +1,63 @@
+---
+// Where the characters draw from: histograms of 1000 real patches per character, on the knob's own scale.
+import './nf.css';
+import data from '../../data/neuroscillator/random.json';
+const NAMES: Record<string, string> = { random: 'Random', datagen: 'DataGen', bass: 'Bass', lead: 'Lead', pad: 'Pad' };
+const TICKS: Record<string, [number, string][]> = {
+  filter_cutoff: [[100, '100 Hz'], [1000, '1 kHz'], [10000, '10 kHz']],
+  env1_attack: [[1, '1 ms'], [10, '10'], [100, '100'], [1000, '1 s']],
+};
+const TITLES: Record<string, string> = { filter_cutoff: 'Filter cutoff', env1_attack: 'Volume attack' };
+const W = 280, L = 58, R = 6, ROW = 34, TOP = 22;
+const charts = Object.keys(TITLES).map((id) => {
+  const r = (data.ranges as any)[id];
+  const x = (v: number) => L + ((W - L - R) * Math.log(v / r.min)) / Math.log(r.max / r.min);
+  const rows = Object.keys(NAMES).map((c, k) => {
+    const bins: number[] = r.bins[c];
+    const most = Math.max(...bins);
+    const w = (W - L - R) / bins.length;
+    const base = TOP + (k + 1) * ROW - 6;
+    return { c, base, bars: bins.map((n, i) => ({ x: L + i * w, h: (n / most) * (ROW - 12), w: w - 0.6 })).filter((b) => b.h > 0) };
+  });
+  return { id, title: TITLES[id], rows, ticks: TICKS[id].map(([v, t]) => ({ x: x(v), t })), height: TOP + 5 * ROW + 18 };
+});
+---
+
+<figure class="nf">
+  <p class="nf-title">Where each character draws from</p>
+  <div class="g-grid">
+    {
+      charts.map((c) => (
+        <svg viewBox={`0 0 ${W} ${c.height}`} role="img" aria-label={`${c.title}: how often each value is drawn, for the five characters`}>
+          <text x={L} y="12" font-size="12" style="fill:#f2f2f2">{c.title}</text>
+          {c.rows.map((r) => (
+            <g>
+              <text x={L - 8} y={r.base - 3} text-anchor="end" font-size="11">{NAMES[r.c]}</text>
+              <line x1={L} x2={W - R} y1={r.base} y2={r.base} stroke="rgba(255,255,255,0.18)" />
+              {r.bars.map((b) => (
+                <rect x={b.x} y={r.base - b.h} width={b.w} height={b.h} fill="#3987e5" />
+              ))}
+            </g>
+          ))}
+          {c.ticks.map((t) => (
+            <text x={t.x} y={c.height - 4} text-anchor="middle" font-size="10">{t.t}</text>
+          ))}
+        </svg>
+      ))
+    }
+  </div>
+  <figcaption><slot /></figcaption>
+</figure>
+
+<style>
+  .g-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+  }
+  @media (max-width: 520px) {
+    .g-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

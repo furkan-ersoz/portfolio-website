@@ -1,0 +1,296 @@
+---
+// The recorded run of the plugin: every audio block, every thread and every moving knob, in time with the sound.
+// Drawn on one canvas; the data is fetched when the figure comes near the screen.
+import './nf.css';
+import { withBase } from '../../lib/url';
+---
+
+<figure class="nf nf-wide timeline" data-src={withBase('/neuroscillator/data/trace.json')} data-audio={withBase('/neuroscillator/audio/trace.mp3')}>
+  <p class="nf-title">Fourteen seconds inside the plugin</p>
+  <div class="t-now nf-row" aria-hidden="true">
+    <span><b data-now="threads">–</b> threads working</span>
+    <span><b data-now="block">–</b> for this audio block</span>
+    <span class="t-stage" data-now="stage">Press play, or drag across the picture</span>
+  </div>
+  <div class="t-canvas" tabindex="0" role="slider" aria-label="Position in the recording" aria-valuemin="0" aria-valuemax="14" aria-valuenow="0">
+    <canvas></canvas>
+  </div>
+  <div class="nf-row t-row">
+    <button type="button" class="nf-play" data-play>▶ Play</button>
+    <span class="nf-key">
+      <span><i style="background: #3987e5"></i>audio thread</span>
+      <span><i style="background: #d95926"></i>search</span>
+      <span><i style="background: #8a8a8a"></i>interface</span>
+    </span>
+  </div>
+  <p class="nf-status" role="status"></p>
+  <figcaption><slot /></figcaption>
+</figure>
+
+<script>
+  import { play, type Playing } from '../../scripts/sample-player';
+
+  interface Trace {
+    seconds: number;
+    budget_us: number;
+    block: number;
+    stages: [number, string, number][];
+    took: number[];
+    bin_ms: number;
+    lanes: { group: string; busy: string }[];
+    row_times: number[];
+    params: { name: string; module: string; values: number[] }[];
+  }
+  const COLOUR: Record<string, string> = { Audio: '#3987e5', Interface: '#8a8a8a', Search: '#d95926', 'ONNX Runtime': '#d95926', 'Candidate players': '#d95926' };
+  const NAME: Record<string, string> = { Audio: 'Audio', Interface: 'Interface', Search: 'Search', 'ONNX Runtime': 'Network', 'Candidate players': 'Players' };
+  const STAGE: Record<string, (k: number) => string> = {
+    idle: () => 'Playing only',
+    listening: () => 'Search: encoder listens',
+    deciding: (k) => `Search: step ${k} of 32`,
+    playing: () => 'Search: 16 candidates are played and compared',
+    done: () => 'Found: the knobs glide to the new patch',
+  };
+
+  function setup(fig: HTMLElement) {
+    fig.dataset.ready = '';
+    const holder = fig.querySelector<HTMLElement>('.t-canvas')!;
+    const canvas = fig.querySelector('canvas')!;
+    const button = fig.querySelector<HTMLButtonElement>('[data-play]')!;
+    const status = fig.querySelector<HTMLElement>('.nf-status')!;
+    const now = (k: string) => fig.querySelector<HTMLElement>(`[data-now="${k}"]`)!;
+    let trace: Trace | null = null;
+    let picture: HTMLCanvasElement | null = null; // everything except the play line
+    let at = 0;
+    let playing: Playing | null = null;
+    let left = 0;
+    let width = 0;
+    let height = 0;
+
+    function paint() {
+      if (!trace) return;
+      const t = trace;
+      const scale = Math.min(2, window.devicePixelRatio || 1);
+      width = holder.clientWidth;
+      const narrow = width < 560;
+      left = narrow ? 62 : 96;
+      const laneH = narrow ? 9 : 11;
+      const blocksH = 96;
+      const lanesY = blocksH + 42;
+      const groups = [...new Set(t.lanes.map((l) => l.group))];
+      const lanesH = t.lanes.length * laneH + (groups.length - 1) * 5;
+      const paramsY = lanesY + lanesH + 34;
+      const paramH = narrow ? 7 : 8;
+      height = paramsY + t.params.length * paramH + 24;
+      canvas.style.height = `${height}px`;
+      canvas.width = width * scale;
+      canvas.height = height * scale;
+      picture = document.createElement('canvas');
+      picture.width = canvas.width;
+      picture.height = canvas.height;
+      const g = picture.getContext('2d')!;
+      g.scale(scale, scale);
+      const font = getComputedStyle(fig).fontFamily;
+      const plot = width - left - 4;
+      const x = (s: number) => left + (plot * s) / t.seconds;
+      const text = (s: string, px: number, py: number, colour = '#b9b9b9', align: CanvasTextAlign = 'left', size = 11) => {
+        g.font = `${size}px ${font}`;
+        g.fillStyle = colour;
+        g.textAlign = align;
+        g.fillText(s, px, py);
+      };
+
+      // the search as a shaded span behind everything
+      const span = (from: string) => t.stages.find((s) => s[1] === from)?.[0] ?? 0;
+      const a = span('listening');
+      const b = span('done');
+      g.fillStyle = 'rgba(217, 89, 38, 0.10)';
+      g.fillRect(x(a), 14, x(b) - x(a), height - 36);
+      text(narrow ? 'search' : `search, ${(b - a).toFixed(1)} s`, (x(a) + x(b)) / 2, 11, '#f2f2f2', 'center');
+
+      // block times: per pixel column the longest one
+      const top = 20;
+      const y = (us: number) => top + (blocksH - top) * (1 - us / (t.budget_us * 1.08));
+      g.strokeStyle = 'rgba(255,255,255,0.14)';
+      g.beginPath();
+      g.moveTo(left, y(0) + 0.5);
+      g.lineTo(left + plot, y(0) + 0.5);
+      g.stroke();
+      g.strokeStyle = '#f2f2f2';
+      g.setLineDash([5, 4]);
+      g.beginPath();
+      g.moveTo(left, y(t.budget_us));
+      g.lineTo(left + plot, y(t.budget_us));
+      g.stroke();
+      g.setLineDash([]);
+      text(narrow ? '2.9 ms' : 'budget 2.9 ms', left - 6, y(t.budget_us) + 4, '#f2f2f2', 'right');
+      text('0', left - 6, y(0) + 3, '#b9b9b9', 'right');
+      text(narrow ? 'block' : 'time per block', left - 6, y(t.budget_us / 2) + 4, '#b9b9b9', 'right');
+      g.fillStyle = COLOUR.Audio;
+      for (let p = 0; p < plot; p++) {
+        const i0 = Math.floor((p / plot) * t.took.length);
+        const i1 = Math.max(i0 + 1, Math.floor(((p + 1) / plot) * t.took.length));
+        let most = 0;
+        for (let i = i0; i < i1; i++) most = Math.max(most, t.took[i]);
+        g.fillRect(left + p, y(most), 1, y(0) - y(most));
+      }
+
+      // threads
+      text('threads, brighter = busier', left + 5, lanesY - 8);
+      let ly = lanesY;
+      let last = '';
+      for (const lane of t.lanes) {
+        if (lane.group !== last) {
+          if (last) ly += 5;
+          text(NAME[lane.group], left - 6, ly + laneH - 1, '#f2f2f2', 'right');
+          last = lane.group;
+        }
+        g.fillStyle = 'rgba(255,255,255,0.05)';
+        g.fillRect(left, ly, plot, laneH - 1);
+        g.fillStyle = COLOUR[lane.group];
+        const w = plot / lane.busy.length;
+        for (let i = 0; i < lane.busy.length; i++) {
+          const v = Number(lane.busy[i]);
+          if (!v) continue;
+          g.globalAlpha = 0.25 + (0.75 * v) / 9;
+          g.fillRect(left + i * w, ly, w + 0.3, laneH - 1);
+        }
+        g.globalAlpha = 1;
+        ly += laneH;
+      }
+
+      // knobs: one thin strip each, dark = low, light = high
+      text(`${t.params.length} knobs that moved, brighter = turned up`, left + 5, paramsY - 8);
+      last = '';
+      t.params.forEach((p, k) => {
+        const py = paramsY + k * paramH;
+        if (p.module !== last) {
+          text(p.module, left - 6, py + paramH, '#b9b9b9', 'right', narrow ? 9 : 10);
+          last = p.module;
+        }
+        for (let i = 0; i < p.values.length; i++) {
+          const from = x(t.row_times[i]);
+          const to = i + 1 < p.values.length ? x(t.row_times[i + 1]) : left + plot;
+          const v = p.values[i] / 99;
+          g.fillStyle = `rgb(${17 + 120 * v}, ${30 + 160 * v}, ${50 + 200 * v})`;
+          g.fillRect(from, py, to - from + 0.4, paramH - 1);
+        }
+      });
+      for (let s = 0; s <= t.seconds; s += 2) text(`${s} s`, x(s), height - 6, '#b9b9b9', s === 0 ? 'left' : 'center');
+      draw();
+    }
+
+    function draw() {
+      if (!trace || !picture) return;
+      const g = canvas.getContext('2d')!;
+      g.setTransform(1, 0, 0, 1, 0, 0);
+      g.clearRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(picture, 0, 0);
+      const scale = canvas.width / width;
+      g.fillStyle = '#ffffff';
+      g.fillRect((left + ((width - left - 4) * at) / trace.seconds) * scale, 14 * scale, 1.5 * scale, (height - 32) * scale);
+      const bin = Math.min(trace.lanes[0].busy.length - 1, Math.floor((at * 1000) / trace.bin_ms));
+      now('threads').textContent = String(trace.lanes.filter((l) => l.busy[bin] !== '0').length);
+      now('block').textContent = `${(trace.took[Math.min(trace.took.length - 1, Math.floor((at / trace.seconds) * trace.took.length))] / 1000).toFixed(2)} ms`;
+      let stage = trace.stages[0];
+      for (const s of trace.stages) if (s[0] <= at) stage = s;
+      now('stage').textContent = STAGE[stage[1]]?.(stage[2]) ?? '';
+      holder.setAttribute('aria-valuenow', at.toFixed(1));
+      holder.setAttribute('aria-valuetext', `${at.toFixed(1)} seconds. ${now('stage').textContent}`);
+    }
+
+    function go(to: number) {
+      if (!trace) return;
+      at = Math.max(0, Math.min(trace.seconds - 0.01, to));
+      playing?.seek(at);
+      draw();
+    }
+
+    button.addEventListener('click', () => {
+      if (playing) return playing.stop();
+      status.textContent = '';
+      button.textContent = '… Loading';
+      playing = play([fig.dataset.audio!], {
+        from: trace && at < trace.seconds - 0.2 ? at : 0,
+        onStart: () => (button.textContent = '■ Stop'),
+        onTime: (s) => {
+          at = Math.min(s, trace?.seconds ?? s);
+          draw();
+        },
+        onError: (m) => (status.textContent = m),
+        onEnd: () => {
+          playing = null;
+          button.textContent = '▶ Play';
+        },
+      });
+      if (!playing) button.textContent = '▶ Play';
+    });
+    const drag = (e: PointerEvent) => {
+      const r = holder.getBoundingClientRect();
+      if (trace) go(((e.clientX - r.left - left) / (width - left - 4)) * trace.seconds);
+    };
+    holder.addEventListener('pointerdown', (e) => {
+      holder.setPointerCapture(e.pointerId);
+      drag(e);
+    });
+    holder.addEventListener('pointermove', (e) => holder.hasPointerCapture(e.pointerId) && drag(e));
+    holder.addEventListener('keydown', (e) => {
+      const step = { ArrowRight: 0.25, ArrowLeft: -0.25, PageUp: 2, PageDown: -2 }[e.key];
+      if (step) go(at + step);
+      else if (e.key === 'Home') go(0);
+      else if (e.key === 'End' && trace) go(trace.seconds);
+      else return;
+      e.preventDefault();
+    });
+
+    const near = new IntersectionObserver(
+      (seen) => {
+        if (!seen.some((s) => s.isIntersecting)) return;
+        near.disconnect();
+        fetch(fig.dataset.src!)
+          .then((r) => r.json())
+          .then((t: Trace) => {
+            trace = t;
+            holder.setAttribute('aria-valuemax', t.seconds.toFixed(1));
+            paint();
+            new ResizeObserver(() => holder.clientWidth !== width && paint()).observe(holder);
+          })
+          .catch(() => (status.textContent = 'The recording could not be loaded.'));
+      },
+      { rootMargin: '600px' },
+    );
+    near.observe(fig);
+  }
+  document.addEventListener('astro:page-load', () => document.querySelectorAll<HTMLElement>('.timeline:not([data-ready])').forEach(setup));
+</script>
+
+<style>
+  .t-canvas {
+    min-height: 420px;
+    cursor: ew-resize;
+    touch-action: pan-y;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+  }
+  .t-now {
+    min-height: 2rem;
+    margin-bottom: 0.4rem;
+    gap: 0.25rem 1.25rem !important;
+    font-size: 0.85rem;
+    color: var(--c-ink-2);
+  }
+  .t-now b {
+    display: inline-block;
+    min-width: 1.4em;
+    color: var(--c-ink);
+    font-size: 1.05rem;
+    font-variant-numeric: tabular-nums;
+  }
+  .t-stage {
+    color: var(--c-ink);
+  }
+  .t-row {
+    margin-top: 0.75rem;
+  }
+</style>

@@ -1,0 +1,42 @@
+---
+// The search, from the target sound to the patch.
+import './nf.css';
+const TOP = [
+  ['Target sound', '4 s, mono'],
+  ['Log-mel', '128 bands'],
+  ['Encoder', 'transformer'],
+  ['Flow decoder', '32 steps'],
+];
+const LOW = [
+  ['Patch', '47 knobs'],
+  ['Nearest one', 'log-mel distance'],
+  ['Synth engine', 'plays all 16'],
+  ['16 patches', 'candidates'],
+];
+const W = 580, B = 124, H = 50, GAP = (W - 4 * B) / 3;
+const x = (i: number) => i * (B + GAP);
+---
+
+<figure class="nf">
+  <svg viewBox={`0 0 ${W} 178`} role="img" aria-label="Target sound, log-mel spectrogram, transformer encoder, flow matching decoder with 32 steps, 16 candidate patches, the synth engine plays them, the nearest one by log-mel distance becomes the patch.">
+    <defs>
+      <marker id="nf-tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8z" fill="#b9b9b9"></path></marker>
+    </defs>
+    {[TOP, LOW].map((row, r) => row.map(([name, detail], i) => (
+      <g>
+        <rect x={x(i) + 0.5} y={r * 104 + 4} width={B - 1} height={H} fill={r === 1 && i === 0 ? 'rgba(57,135,229,0.28)' : 'none'} stroke={r === 1 && i === 0 ? '#3987e5' : 'rgba(255,255,255,0.3)'} />
+        <text x={x(i) + B / 2} y={r * 104 + 25} text-anchor="middle" font-size="14" style="fill:#f2f2f2">{name}</text>
+        <text x={x(i) + B / 2} y={r * 104 + 43} text-anchor="middle" font-size="11.5">{detail}</text>
+      </g>
+    )))}
+    {[0, 1, 2].map((i) => (
+      <g stroke="#b9b9b9" stroke-width="1.5" fill="none">
+        <path d={`M${x(i) + B} 29 H${x(i + 1) - 1}`} marker-end="url(#nf-tip)" />
+        <path d={`M${x(i + 1)} 133 H${x(i) + B + 1}`} marker-end="url(#nf-tip)" />
+      </g>
+    ))}
+    <path d={`M${x(3) + B / 2} 54 V107`} stroke="#b9b9b9" stroke-width="1.5" fill="none" marker-end="url(#nf-tip)"></path>
+    <path d={`M${x(0) + B / 2} 54 V80 H${x(1) + B / 2} V107`} stroke="#b9b9b9" stroke-width="1.5" stroke-dasharray="3 3" fill="none" marker-end="url(#nf-tip)"></path>
+    <text x={x(0) + B / 2 + 8} y="73" font-size="11.5">compared with</text>
+  </svg>
+</figure>

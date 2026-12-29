@@ -1,0 +1,153 @@
+/* Shared look of the figures on the Neuroscillator page. Same surface and inks as the blog figures. */
+.nf {
+  --c-surface: #111111;
+  --c-ink: #f2f2f2;
+  --c-ink-2: #b9b9b9;
+  --c-line: rgba(255, 255, 255, 0.14);
+  --c-blue: #3987e5;
+  --c-orange: #d95926;
+  --c-green: #199e70;
+  --c-yellow: #c98500;
+  --c-violet: #9085e9;
+  margin: 2rem 0;
+  padding: 1rem;
+  background: var(--c-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--c-ink);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  text-shadow: none;
+}
+.prose .nf p {
+  margin: 0;
+}
+.prose .nf .nf-title {
+  margin: 0 0 0.75rem;
+  font-weight: 600;
+}
+.prose .nf video {
+  height: auto;
+  margin: 0;
+}
+.nf figcaption,
+.prose .nf figcaption {
+  margin-top: 0.85rem;
+  font-size: 0.82rem;
+  color: var(--c-ink-2);
+}
+.nf button {
+  font: inherit;
+  color: var(--c-ink);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  min-height: 2.75rem;
+  padding: 0.35rem 0.75rem;
+  cursor: pointer;
+}
+.nf button:hover {
+  border-color: var(--c-ink);
+}
+.nf button[aria-pressed='true'],
+.nf button[data-playing] {
+  border-color: var(--c-blue);
+  background: rgba(57, 135, 229, 0.28);
+}
+.nf button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.nf .nf-play {
+  min-width: 6.2rem;
+  font-weight: 600;
+}
+.nf .nf-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+.nf .nf-status {
+  margin: 0.6rem 0 0;
+  font-weight: 600;
+}
+.nf .nf-status:empty {
+  display: none;
+}
+.nf svg text {
+  fill: var(--c-ink-2);
+  font-family: var(--font-sans);
+}
+.nf svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.nf .nf-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  font-size: 0.8rem;
+  color: var(--c-ink-2);
+}
+.nf .nf-key i {
+  display: inline-block;
+  width: 0.7rem;
+  height: 0.7rem;
+  margin-right: 0.35rem;
+  vertical-align: -0.05rem;
+}
+.nf details,
+.prose .nf-more {
+  margin-top: 0.85rem;
+}
+.nf summary,
+.prose .nf-more summary {
+  cursor: pointer;
+  color: var(--c-ink-2, var(--text-muted));
+  padding: 0.35rem 0;
+}
+.prose .nf-more {
+  margin: 1.25rem 0;
+  padding: 0.35rem 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.prose .nf-more > :last-child {
+  margin-bottom: 0.75rem;
+}
+.nf .nf-scroll {
+  overflow-x: auto;
+}
+.prose .nf table {
+  margin: 0.5rem 0;
+  font-size: 0.8rem;
+}
+.prose .nf td.num,
+.prose .nf th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* wider than the text column where there is room */
+@media (min-width: 1040px) {
+  .prose .nf.nf-wide {
+    width: 960px;
+    margin-left: calc(50% - 480px);
+  }
+}
+/* tables with sentences in them */
+.prose .nf-text table {
+  display: table;
+  width: 100%;
+}
+.prose .nf-text :is(td, th) {
+  white-space: normal;
+  vertical-align: top;
+}
+.prose .stats.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+@media (max-width: 640px) {
+  .prose .stats.three {
+    grid-template-columns: 1fr;
+  }
+}

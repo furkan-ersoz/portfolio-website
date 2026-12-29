@@ -1,0 +1,266 @@
+---
+// Target and result of the search, side by side. Both files run together, so switching keeps the moment.
+// `only` shows one sound (the card at the top of the page); without it, all of them in three groups.
+import './nf.css';
+import data from '../../data/neuroscillator/listen.json';
+import { withBase } from '../../lib/url';
+
+interface Props {
+  only?: string;
+  title?: string;
+}
+const { only, title = 'Target and result' } = Astro.props;
+type Sound = (typeof data.sounds)[number] & { author?: string; url?: string; licence?: string; licence_url?: string; family?: string };
+const all = data.sounds as Sound[];
+const sounds = only ? all.filter((s) => s.key === only) : all;
+const GROUPS = [
+  { id: 'real', name: 'Recordings' },
+  { id: 'nsynth', name: 'NSynth notes' },
+  { id: 'own', name: 'Sounds of this synth' },
+];
+const media = (kind: string, key: string, part: string, ext: string) => withBase(`/neuroscillator/${kind}/${key}-${part}.${ext}`);
+const first = sounds[0];
+const pitch = (n: number) => ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'][n % 12] + (Math.floor(n / 12) - 1);
+const facts = (s: Sound) => `${s.db.toFixed(1)} dB from the target. Best of 16 random patches: ${s.random_best.toFixed(1)} dB. ${s.detected < 0 ? 'No clear pitch found, searched at C4.' : `Searched at ${pitch(s.note)}.`}`;
+const credit = (s: Sound) =>
+  s.group === 'real'
+    ? { text: `“${s.title}” by ${s.author}, ${s.licence}. Changed: first 4 seconds, mono, level.`, url: s.url }
+    : s.group === 'nsynth'
+      ? { text: `NSynth test set, note ${s.title}, Google Magenta, CC BY 4.0. Changed: level.`, url: 'https://magenta.tensorflow.org/datasets/nsynth' }
+      : { text: 'Rendered by the synth from a random patch the model has never seen.', url: '' };
+const label = (s: Sound) => (s.rank ? { best: 'Best', '25 %': '25 %', median: 'Median', '75 %': '75 %', worst: 'Worst' }[s.rank] + (s.family ? ` · ${s.family}` : '') : s.title);
+---
+
+<figure class="nf listen" data-single={only ? '' : undefined}>
+  <p class="nf-title">{title}</p>
+  {
+    !only && (
+      <>
+        <div class="nf-row l-groups" role="group" aria-label="Group of sounds">
+          {GROUPS.map((g, i) => (
+            <button type="button" data-group={g.id} aria-pressed={i === 0 ? 'true' : 'false'}>
+              {g.name}
+            </button>
+          ))}
+        </div>
+        {GROUPS.map((g, i) => (
+          <div class="nf-row l-sounds" data-of={g.id} hidden={i !== 0} role="group" aria-label={g.name}>
+            {sounds
+              .filter((s) => s.group === g.id)
+              .map((s) => (
+                <button type="button" data-key={s.key} aria-pressed={s.key === first.key ? 'true' : 'false'}>
+                  {label(s)} <span>{s.db.toFixed(1)} dB</span>
+                </button>
+              ))}
+          </div>
+        ))}
+      </>
+    )
+  }
+  <div class="l-pictures">
+    {
+      ['target', 'result'].map((part) => (
+        <div class="l-picture" data-part={part}>
+          <span>{part === 'target' ? 'Target' : 'Result'}</span>
+          <img src={media('spectrograms', first.key, part, 'webp')} width="400" height="128" alt={`Spectrogram of the ${part}`} loading="lazy" decoding="async" />
+          <i class="l-line" aria-hidden="true"></i>
+        </div>
+      ))
+    }
+  </div>
+  <div class="nf-row l-transport">
+    <button type="button" class="nf-play" data-play>▶ Play</button>
+    <div class="nf-row" role="group" aria-label="Which sound you hear">
+      <button type="button" data-hear="0" aria-pressed="true">Target</button>
+      <button type="button" data-hear="1" aria-pressed="false">Result</button>
+    </div>
+    <span class="l-hint">Switch while it plays</span>
+  </div>
+  <p class="l-facts" aria-live="polite">{facts(first)}</p>
+  <p class="l-credit"><a href={credit(first).url || undefined} target="_blank" rel="noopener noreferrer">{credit(first).text}</a></p>
+  <p class="nf-status" role="status"></p>
+  <figcaption><slot /></figcaption>
+  <script
+    type="application/json"
+    set:html={JSON.stringify(
+      Object.fromEntries(
+        sounds.map((s) => [
+          s.key,
+          { facts: facts(s), credit: credit(s), audio: ['target', 'result'].map((p) => media('audio', s.key, p, 'mp3')), pictures: ['target', 'result'].map((p) => media('spectrograms', s.key, p, 'webp')) },
+        ]),
+      ),
+    ).replace(/</g, '\\u003c')}
+  />
+</figure>
+
+<script>
+  import { play, type Playing } from '../../scripts/sample-player';
+
+  interface Item {
+    facts: string;
+    credit: { text: string; url: string };
+    audio: string[];
+    pictures: string[];
+  }
+
+  function setup(fig: HTMLElement) {
+    fig.dataset.ready = '';
+    const items: Record<string, Item> = JSON.parse(fig.querySelector('script[type="application/json"]')!.textContent!);
+    let key = Object.keys(items)[0];
+    let hear = 0;
+    let playing: Playing | null = null;
+    const $ = <T extends HTMLElement = HTMLElement>(q: string) => fig.querySelector<T>(q)!;
+    const each = (q: string, f: (b: HTMLElement) => void) => fig.querySelectorAll<HTMLElement>(q).forEach(f);
+    const status = $('.nf-status');
+    const button = $('[data-play]');
+
+    const line = (t: number, length: number) => each('.l-line', (l) => (l.style.left = `${(100 * t) / (length || 1)}%`));
+    const showHear = () => {
+      each('[data-hear]', (b) => b.setAttribute('aria-pressed', String(Number(b.dataset.hear) === hear)));
+      each('.l-picture', (p, ) => p.toggleAttribute('data-heard', (p.dataset.part === 'result') === (hear === 1)));
+    };
+    function start(from = 0) {
+      status.textContent = '';
+      button.textContent = '… Loading';
+      const mine: Playing | null = play(items[key].audio, {
+        selected: hear,
+        from,
+        onStart: () => (button.textContent = '■ Stop'),
+        onTime: line,
+        onError: (m) => (status.textContent = m),
+        onEnd: () => {
+          if (playing !== mine) return;
+          playing = null;
+          button.textContent = '▶ Play';
+          line(0, 1);
+        },
+      });
+      playing = mine;
+      if (!playing) button.textContent = '▶ Play';
+    }
+    function choose(next: string) {
+      const was = playing !== null;
+      playing?.stop();
+      playing = null;
+      key = next;
+      each('[data-key]', (b) => b.setAttribute('aria-pressed', String(b.dataset.key === key)));
+      const item = items[key];
+      each('.l-picture img', (img) => ((img as HTMLImageElement).src = item.pictures[img.parentElement!.dataset.part === 'target' ? 0 : 1]));
+      $('.l-facts').textContent = item.facts;
+      const a = $<HTMLAnchorElement>('.l-credit a');
+      a.textContent = item.credit.text;
+      if (item.credit.url) a.href = item.credit.url;
+      else a.removeAttribute('href');
+      button.textContent = '▶ Play';
+      line(0, 1);
+      if (was) start();
+    }
+    button.addEventListener('click', () => (playing ? playing.stop() : start()));
+    each('[data-hear]', (b) =>
+      b.addEventListener('click', () => {
+        hear = Number(b.dataset.hear);
+        showHear();
+        playing?.select(hear);
+      }),
+    );
+    each('.l-picture', (p) =>
+      p.addEventListener('click', (e) => {
+        hear = p.dataset.part === 'result' ? 1 : 0;
+        showHear();
+        const r = p.getBoundingClientRect();
+        const at = ((e.clientX - r.left) / r.width) * 4;
+        if (playing) {
+          playing.select(hear);
+          playing.seek(at);
+        } else start(at);
+      }),
+    );
+    each('[data-key]', (b) => b.addEventListener('click', () => choose(b.dataset.key!)));
+    each('[data-group]', (b) =>
+      b.addEventListener('click', () => {
+        each('[data-group]', (o) => o.setAttribute('aria-pressed', String(o === b)));
+        each('.l-sounds', (r) => (r.hidden = r.dataset.of !== b.dataset.group));
+        const next = fig.querySelector<HTMLElement>(`.l-sounds[data-of="${b.dataset.group}"] [data-key]`)!;
+        playing?.stop();
+        choose(next.dataset.key!);
+      }),
+    );
+    showHear();
+  }
+  document.addEventListener('astro:page-load', () => document.querySelectorAll<HTMLElement>('.listen:not([data-ready])').forEach(setup));
+</script>
+
+<style>
+  .l-groups {
+    margin-bottom: 0.75rem;
+  }
+  .l-sounds {
+    margin-bottom: 0.75rem;
+  }
+  .l-sounds[hidden] {
+    display: none;
+  }
+  .l-sounds button {
+    font-size: 0.82rem;
+  }
+  .l-sounds span {
+    color: var(--c-ink-2);
+    font-variant-numeric: tabular-nums;
+  }
+  .l-pictures {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.5rem;
+  }
+  .l-picture {
+    position: relative;
+    border: 1px solid var(--c-line);
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .l-picture[data-heard] {
+    border-color: var(--c-blue);
+  }
+  .l-picture span {
+    position: absolute;
+    top: 0.3rem;
+    left: 0.45rem;
+    font-size: 0.75rem;
+    font-weight: 600;
+    text-shadow: 0 0 4px #000, 0 0 2px #000;
+  }
+  .l-picture img {
+    display: block;
+    width: 100%;
+    height: 130px;
+    margin: 0 !important;
+    object-fit: fill;
+  }
+  .l-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 1px;
+    background: #fff;
+  }
+  .l-transport {
+    margin: 0.75rem 0;
+  }
+  .l-hint {
+    font-size: 0.8rem;
+    color: var(--c-ink-2);
+  }
+  .l-credit {
+    font-size: 0.8rem;
+    color: var(--c-ink-2);
+  }
+  @media (max-width: 480px) {
+    .l-picture img {
+      height: 96px;
+    }
+    .l-hint {
+      display: none;
+    }
+  }
+</style>

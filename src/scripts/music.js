@@ -106,6 +106,7 @@ let running = false;
 let tickId = null;
 let suspendTimer = 0;
 let resumeWhenVisible = false;
+let ducked = false;
 
 // waiting = the fader is up but the visitor hasn't clicked yet
 const status = () => ({ playing: running, waiting: !everStarted && state.volume > 0 });
@@ -356,7 +357,7 @@ function start() {
   // Create / resume the audio right inside the click (required by browsers).
   if (!ctx) buildGraph();
   ctx.resume();
-  glide(n.fade.gain, 1, 0.5); // fade in
+  glide(n.fade.gain, ducked ? 0 : 1, 0.5); // fade in
   if (tickId === null) {
     lastTick = performance.now();
     tickId = window.setInterval(tick, 33);
@@ -394,6 +395,12 @@ export function setControl(name, value) {
   if (ctx && name === 'space') applySpace();
   return state[name];
 }
+
+// A figure is playing a recording: step aside until it has finished (src/scripts/sample-player.ts).
+window.addEventListener('figure-sound', (e) => {
+  ducked = /** @type {CustomEvent<boolean>} */ (e).detail;
+  if (running) glide(n.fade.gain, ducked ? 0 : 1, ducked ? 0.05 : 0.4);
+});
 
 // Fade out when the tab is hidden; come back only if it was on.
 document.addEventListener('visibilitychange', () => {

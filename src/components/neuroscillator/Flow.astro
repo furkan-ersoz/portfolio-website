@@ -1,0 +1,155 @@
+---
+// One real search: 16 candidates start as noise and become patches in 32 steps. Every row is one knob, every dot is one
+// candidate's value; the winner is orange.
+import './nf.css';
+import { withBase } from '../../lib/url';
+---
+
+<figure class="nf flow" data-src={withBase('/neuroscillator/data/flow.json')}>
+  <p class="nf-title">From noise to patches: the 32 steps of one search</p>
+  <div class="f-canvas"><canvas role="img" aria-label="Forty-seven rows of sixteen dots. At step 0 the dots lie at random; by step 32 the dots of many rows have gathered in one or two places."></canvas></div>
+  <div class="nf-row f-row">
+    <button type="button" class="nf-play" data-play>▶ Run</button>
+    <input type="range" min="0" max="32" step="1" value="32" aria-label="Step" />
+    <output>Step 32</output>
+  </div>
+  <div class="nf-key">
+    <span><i style="background: #3987e5; border-radius: 50%"></i>15 candidates</span>
+    <span><i style="background: #d95926; border-radius: 50%"></i>the one that sounded nearest</span>
+  </div>
+  <p class="nf-status" role="status"></p>
+  <figcaption><slot /></figcaption>
+</figure>
+
+<script>
+  interface Data {
+    params: string[];
+    modules: string[];
+    best: number;
+    steps: number[][][];
+  }
+  function setup(fig: HTMLElement) {
+    fig.dataset.ready = '';
+    const canvas = fig.querySelector('canvas')!;
+    const slider = fig.querySelector<HTMLInputElement>('input')!;
+    const output = fig.querySelector('output')!;
+    const button = fig.querySelector<HTMLButtonElement>('[data-play]')!;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let data: Data | null = null;
+    let at = 32;
+    let frame = 0;
+
+    function draw() {
+      if (!data) return;
+      const scale = Math.min(2, window.devicePixelRatio || 1);
+      const width = canvas.parentElement!.clientWidth;
+      const narrow = width < 480;
+      const rowH = narrow ? 9 : 10;
+      const left = narrow ? 66 : 84;
+      let y = 6;
+      const rows = data.params.map((_, k) => {
+        if (k && data!.modules[k] !== data!.modules[k - 1]) y += 6;
+        const here = y;
+        y += rowH;
+        return here;
+      });
+      const height = y + 4;
+      if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        canvas.style.height = `${height}px`;
+      }
+      const g = canvas.getContext('2d')!;
+      g.setTransform(scale, 0, 0, scale, 0, 0);
+      g.clearRect(0, 0, width, height);
+      const plot = width - left - 8;
+      const k0 = Math.floor(at);
+      const k1 = Math.min(32, k0 + 1);
+      const part = at - k0;
+      g.font = `10px ${getComputedStyle(fig).fontFamily}`;
+      g.textAlign = 'right';
+      data.params.forEach((_, k) => {
+        const cy = rows[k] + rowH / 2;
+        if (!k || data!.modules[k] !== data!.modules[k - 1]) {
+          g.fillStyle = '#b9b9b9';
+          g.fillText(data!.modules[k], left - 10, cy + 3);
+        }
+        g.fillStyle = 'rgba(255,255,255,0.09)';
+        g.fillRect(left, cy - 0.5, plot, 1);
+        for (let turn = 0; turn < 16; turn++) {
+          const c = turn < 15 ? (turn < data!.best ? turn : turn + 1) : data!.best; // the winner last, on top
+          const v = data!.steps[k0][c][k] * (1 - part) + data!.steps[k1][c][k] * part;
+          const win = c === data!.best;
+          g.globalAlpha = win ? 1 : 0.55;
+          g.fillStyle = win ? '#d95926' : '#3987e5';
+          g.beginPath();
+          g.arc(left + 4 + ((plot - 8) * v) / 99, cy, win ? 3.4 : 2.6, 0, 7);
+          g.fill();
+        }
+        g.globalAlpha = 1;
+      });
+      slider.value = String(Math.round(at));
+      output.textContent = `Step ${Math.round(at)}`;
+    }
+    function run() {
+      cancelAnimationFrame(frame);
+      if (calm.matches) {
+        at = 32;
+        return draw();
+      }
+      const begun = performance.now();
+      const tick = (t: number) => {
+        at = Math.min(32, Math.max(0, ((t - begun) / 6000) * 32));
+        draw();
+        if (at < 32) frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
+    }
+    button.addEventListener('click', run);
+    slider.addEventListener('input', () => {
+      cancelAnimationFrame(frame);
+      at = Number(slider.value);
+      draw();
+    });
+    const near = new IntersectionObserver(
+      (seen) => {
+        if (!seen.some((s) => s.isIntersecting)) return;
+        near.disconnect();
+        fetch(fig.dataset.src!)
+          .then((r) => r.json())
+          .then((d: Data) => {
+            data = d;
+            draw();
+            new ResizeObserver(draw).observe(canvas.parentElement!);
+          })
+          .catch(() => (fig.querySelector('.nf-status')!.textContent = 'The steps could not be loaded.'));
+      },
+      { rootMargin: '500px' },
+    );
+    near.observe(fig);
+  }
+  document.addEventListener('astro:page-load', () => document.querySelectorAll<HTMLElement>('.flow:not([data-ready])').forEach(setup));
+</script>
+
+<style>
+  .f-canvas {
+    min-height: 500px;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+  }
+  .f-row {
+    margin: 0.75rem 0;
+  }
+  .f-row input {
+    flex: 1 1 8rem;
+    min-width: 8rem;
+    height: 2.75rem;
+    accent-color: var(--c-blue);
+  }
+  output {
+    min-width: 4rem;
+    font-variant-numeric: tabular-nums;
+  }
+</style>

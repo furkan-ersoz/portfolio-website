@@ -1,0 +1,91 @@
+---
+// Which knobs the search finds: R² for continuous ones, balanced accuracy for choices (1000 test clips, best of 16).
+import './nf.css';
+import data from '../../data/neuroscillator/training.json';
+---
+
+<figure class="nf">
+  <p class="nf-title">What can be heard, and what cannot</p>
+  {
+    (() => {
+      const names = data.names as Record<string, string>;
+      const key = Object.keys(data.parameters).find((k) => k.includes('16'))!;
+      const { numbers, choices } = (data.parameters as any)[key];
+      const nice = (k: string) => ({ duration: 'Note length', reverb_on: 'Reverb on/off', delay_on: 'Delay on/off', osc_b_on: 'Osc B on/off', noise_on: 'Noise on/off', lfo1_on: 'LFO 1 on/off', lfo2_on: 'LFO 2 on/off', env2_on: 'ENV 2 on/off' })[k] ?? names[k] ?? k;
+      const a = Object.entries(numbers).filter(([k]) => !k.includes('yaln')).map(([k, v]: any) => ({ k, v: v.r2 })).sort((m, n) => n.v - m.v);
+      const b = Object.entries(choices).map(([k, v]: any) => ({ k, v: v.balanced })).sort((m, n) => n.v - m.v);
+      const rows = (list: { k: string; v: number }[], from: number, to: number) => [...list.slice(0, from), null, ...list.slice(-to)];
+      const bar = (v: number) => Math.max(0, Math.min(1, v)) * 100;
+      return (
+        <div class="q-grid">
+          {[
+            { t: 'Continuous knobs, R²', list: rows(a, 9, 5), n: a.length - 14 },
+            { t: 'Choices, balanced accuracy', list: rows(b, 7, 5), n: b.length - 12 },
+          ].map((c) => (
+            <div>
+              <p class="q-title">{c.t}</p>
+              {c.list.map((r) =>
+                r ? (
+                  <div class="q-row">
+                    <span>{nice(r.k)}</span>
+                    <i>
+                      <b style={`width:${bar(r.v)}%`} />
+                    </i>
+                    <span class="q-num">{r.v.toFixed(2).replace('-', '−')}</span>
+                  </div>
+                ) : (
+                  <p class="q-gap">… {c.n} in between</p>
+                ),
+              )}
+            </div>
+          ))}
+        </div>
+      );
+    })()
+  }
+  <figcaption><slot /></figcaption>
+</figure>
+
+<style>
+  .q-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1.5rem;
+  }
+  .q-title {
+    margin-bottom: 0.5rem !important;
+    color: var(--c-ink-2);
+    font-size: 0.82rem;
+  }
+  .q-row {
+    display: grid;
+    grid-template-columns: 7.6rem 1fr 2.7rem;
+    gap: 0.5rem;
+    align-items: center;
+    font-size: 0.82rem;
+    line-height: 1.7;
+  }
+  .q-row i {
+    height: 8px;
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .q-row b {
+    display: block;
+    height: 100%;
+    background: var(--c-blue);
+  }
+  .q-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .q-gap {
+    font-size: 0.78rem;
+    color: var(--c-ink-2);
+    padding: 0.2rem 0;
+  }
+  @media (max-width: 520px) {
+    .q-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>

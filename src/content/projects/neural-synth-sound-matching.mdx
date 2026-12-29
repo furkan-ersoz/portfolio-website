@@ -1,115 +1,335 @@
 ---
 title: 'Neuroscillator: AI-Driven Synthesizer Sound Matching'
-date: 2026-06-01
+date: 2026-12-29
 category: Research
-summary: An AI system that listens to a sound and predicts all 70 parameters of a synthesizer to recreate it, one module at a time along the signal chain, and runs inside a playable audio plugin.
+summary: Give it a sound and get back a synthesizer patch you can play and edit. A C++ synth plugin with a flow matching model inside, measured on real recordings.
 cover: ./neural-synth-sound-matching.png
-coverAlt: The synthesizer plugin interface
-tags: [Inverse Synthesis, Deep Learning, PyTorch, JUCE, C++, ONNX]
+coverAlt: The SynthV4 plugin window with its oscillators, filter, envelopes, effects and the panel for the target sound
+tags: [Inverse Synthesis, Flow Matching, Real-Time Audio, C++, JUCE, PyTorch, ONNX]
 links:
+  - { label: Download, url: https://github.com/furkan-ersoz/Neural-Methods-for-Audio-Synthesis-Parameter-Modeling/releases/latest }
   - { label: Code, url: https://github.com/furkan-ersoz/Neural-Methods-for-Audio-Synthesis-Parameter-Modeling }
   - { label: Demo video, url: TODO }
 featured: true
 order: 1 # position in the homepage "Selected" list
 ---
 
-## Overview
+import '../../components/neuroscillator/nf.css';
+import Listen from '../../components/neuroscillator/Listen.astro';
+import Layers from '../../components/neuroscillator/Layers.astro';
+import Playlist from '../../components/neuroscillator/Playlist.astro';
+import Timeline from '../../components/neuroscillator/Timeline.astro';
+import RandomSounds from '../../components/neuroscillator/RandomSounds.astro';
+import Ranges from '../../components/neuroscillator/Ranges.astro';
+import Intervals from '../../components/neuroscillator/Intervals.astro';
+import Pipeline from '../../components/neuroscillator/Pipeline.astro';
+import Flow from '../../components/neuroscillator/Flow.astro';
+import Training from '../../components/neuroscillator/Training.astro';
+import Parameters from '../../components/neuroscillator/Parameters.astro';
+import BrowserSynth from '../../components/neuroscillator/BrowserSynth.astro';
 
-**Neuroscillator** (also called Smart Synthesizer) is an AI system that hears a sound and tells you how to make it. Given a short audio clip, it predicts all **70 parameters** of a synthesizer, from oscillator waveforms to filter, envelopes, LFOs and effects, so the sound can be recreated, played and edited as a real patch.
+Give Neuroscillator a sound, and it gives you back a synthesizer patch you can play and edit. The synth is my own C++ engine; a neural network listens to the target, proposes sixteen patches, and the engine plays them all to find the nearest one.
 
-It turns deep-learning research into a working tool: trained models are exported to ONNX and run inside an audio plugin, bridging neural networks and music production.
+<Listen only="real-888523" title="A recording, and the patch the plugin found for it">
+  This is one of the better results. The rest, including the worst, are in the next section.
+</Listen>
 
-It started as my Research Project (BLM 4061–4062) in Computer Engineering at Ankara University, supervised by Prof. Dr. Şahin Emrah.
+<div class="stats three">
+  <div><strong>8 of 8</strong><span>recordings, and 188 of 200 NSynth notes, matched better than the best of 16 random patches</span></div>
+  <div><strong>0</strong><span>of 88,608 audio blocks late while the network was searching (Apple M2)</span></div>
+  <div><strong>47</strong><span>parameters found in about 3 seconds, as real knob positions</span></div>
+</div>
 
-## The synthesizer
+The plugin runs in a DAW as AU and VST3, and without one as a standalone app. [Downloads](#download) are at the end of the page; to play the synth right here, go to [the browser version](#play-it-here).
 
-Everything is built around a custom polyphonic synthesizer written in C++ with JUCE (shown in the cover image). Its modular signal chain has:
+## Listen
 
-- two oscillators (OSC A, OSC B) and a noise source,
-- a filter,
-- two envelopes (ENV 1, ENV 2) and four LFOs,
-- reverb and delay.
+Three groups. **Recordings** are sounds from Freesound that have nothing to do with my synth. **NSynth notes** are single notes of real and electronic instruments. **Sounds of this synth** are patches the model has never seen. None of the recordings or NSynth notes was used in training: the model has only ever heard my own synth.
 
-Owning the synthesizer end to end means the system can generate unlimited, perfectly labeled training data.
+I did not pick the examples by ear. For Freesound you hear every measured sound whose licence allows it. For the other two groups I sorted all results by distance and took the best, the quarter marks, the median and the worst.
 
-## Architecture: sequential frame prediction
+<Listen>
+  Distance is the average difference of two log-mel spectrograms in dB; lower is nearer. Middle C is C4 on this page; the plugin calls it C3, as Cubase does. Both files are set to the same loudness, nothing else is changed. The eighth recording, <a href="https://freesound.org/people/SilverIllusionist/sounds/887846/">Jumpscare (Harrowing)</a> by SilverIllusionist, is CC BY-NC, so it was measured but is not played here.
+</Listen>
 
-Instead of one network guessing all 70 parameters at once, the problem is split along the synth's signal chain into **frames**, one per module, each with its own specialized model.
+It works on real recordings, with clear limits. On all 8 Freesound sounds the patch it found was nearer than the best of 16 random patches: 6.3 dB on average against 8.3 dB. On NSynth it was nearer for 188 of 200 notes: 6.4 against 10.1 dB. That baseline matters, because trying sixteen times helps by itself.
 
-1. A **Door classifier** listens first and decides which modules are actually in use: whether OSC B, noise, the filter, reverb and delay are switched on, and how many LFOs are active.
-2. **Frame predictors** then run in signal-chain order, each predicting only its own module's parameters. Modules the Door marked as off are skipped.
-3. Each frame predictor gets three inputs: the target sound, a **"cheat sheet"** (a render of everything predicted so far, so it can hear what is still missing), and the parameters predicted by the earlier frames. During training the true earlier values are used instead (teacher forcing).
+It does not work equally well everywhere. Mallets and guitars come out close, voices do not: the average for vocal notes is 14.2 dB, and in 5 of 20 the best random patch was nearer. The flute phrase from Freesound has several notes, and the model only knows sounds with one. Pitch detection is a weak point too: it named the right note for 3 of 20 NSynth flutes.
 
-| # | Frame | Parameters | Runs when |
+<details class="nf-more">
+<summary>All results on recordings, in numbers</summary>
+
+| | found | average patch | random patch | best of 16 random |
+| --- | --- | --- | --- | --- |
+| [Cricket 1](https://freesound.org/people/deleted_user_2104797/sounds/164482/) | **0.88** | 23.74 | 18.91 | 4.66 |
+| [Level Clear 2](https://freesound.org/people/CAT-FOX_ALEX/sounds/888523/) | **2.51** | 18.47 | 20.57 | 4.17 |
+| [107 jingle bells](https://freesound.org/people/josefpres/sounds/888506/) | **2.55** | 20.16 | 23.46 | 2.84 |
+| [Glass Break](https://freesound.org/people/unfa/sounds/221528/) | **4.76** | 20.54 | 22.60 | 6.90 |
+| [KICK 9 C](https://freesound.org/people/music128bar/sounds/678632/) | **7.27** | 25.57 | 21.39 | 11.08 |
+| [powerbelch2](https://freesound.org/people/plingativator/sounds/101166/) | **8.58** | 17.89 | 20.81 | 11.65 |
+| [Jumpscare (Harrowing)](https://freesound.org/people/SilverIllusionist/sounds/887846/) | **11.67** | 16.63 | 18.89 | 12.08 |
+| [F# phrase on Native American Flute](https://freesound.org/people/skylarjulian/sounds/558999/) | **11.97** | 24.92 | 22.44 | 12.95 |
+| **Mean** | **6.27** | 20.99 | 21.13 | 8.29 |
+
+<p class="caption">Freesound, all 8 sounds, log-mel distance in dB. “Average patch” is the mean of the training distribution.</p>
+
+| family | found | best of 16 random | found is nearer |
 | --- | --- | --- | --- |
-| 0 | Door | 6 | always |
-| 1 | OSC A | 10 | always |
-| 2 | OSC B | 11 | OSC B is on |
-| 3 | Noise | 3 | noise is on |
-| 4 | Filter | 6 | filter is on |
-| 5 | ENV 1 | 7 | always |
-| 6 | ENV 2 | 7 | OSC B is on |
-| 7–10 | LFO 1–4 | 4 each | that LFO is active |
-| 11 | Reverb | 6 | reverb is on |
-| 12 | Delay | 5 | delay is on |
+| mallet | 2.28 | 4.87 | 19 of 20 |
+| guitar | 3.84 | 6.15 | 19 of 20 |
+| keyboard | 4.05 | 7.38 | 19 of 20 |
+| bass | 4.83 | 8.41 | 20 of 20 |
+| string | 6.02 | 9.64 | 19 of 20 |
+| organ | 6.76 | 9.90 | 18 of 20 |
+| reed | 6.78 | 10.64 | 19 of 20 |
+| flute | 7.50 | 12.75 | 20 of 20 |
+| brass | 7.62 | 13.19 | 20 of 20 |
+| vocal | 14.19 | 18.07 | 15 of 20 |
+| **All** (mean) | **6.39** | 10.10 | 188 of 200 |
+| **All** (median) | **5.54** | 9.17 | |
+
+<p class="caption">NSynth test set, 200 notes, 20 per family, drawn with a fixed seed. NSynth is recorded at 16 kHz, so everything above 8 kHz is empty. That shifts all distances, and these numbers should not be compared directly with those of 44.1 kHz sounds.</p>
+</details>
+
+## The synth
+
+A search is only as good as the instrument it searches in, so I built the instrument first. Two wavetable oscillators with eight tables, warp and FM, a noise source, five filter types, two envelopes, two LFOs, delay and reverb: 47 parameters, 16 voices, and a limiter that leaves everything below −0.3 dBFS bit-exact.
+
+<Layers>
+  Rendered by the engine from one patch made for this page. All six versions share one volume setting, so you also hear how the level changes. Click a step while it plays.
+</Layers>
+
+The 30 factory presets show how far apart its sounds can be. Seven of them:
+
+<Playlist
+  title="Seven characters"
+  items={[
+    { name: 'Bass', preset: 'Acid Line', src: '/neuroscillator/audio/char-bass.mp3', text: 'One basic oscillator into a 24 dB low-pass at 260 Hz with 72 % resonance and 10 dB of drive. ENV 2 opens the cutoff and closes it in 260 ms: that is the squelch.' },
+    { name: 'Lead', preset: 'Sync Scream', src: '/neuroscillator/audio/char-lead.mp3', text: 'Hard sync on the oscillator, with ENV 2 sweeping the sync amount over 700 ms. The filter stays open at 9 kHz.' },
+    { name: 'Pad', preset: 'Warm Horizon', src: '/neuroscillator/audio/char-pad.mp3', text: 'Two detuned oscillators an octave apart, 750 ms attack, a 12 dB low-pass that LFO 1 moves once every six seconds, 38 % reverb.' },
+    { name: 'Pluck', preset: 'Dew Drops', src: '/neuroscillator/audio/char-pluck.mp3', text: 'Metallic table whose position falls with ENV 2 in 200 ms. No sustain; delay with 55 % feedback fills the gaps.' },
+    { name: 'Key', preset: 'Electric Tine', src: '/neuroscillator/audio/char-key.mp3', text: 'FM: OSC B, an octave up and silent itself, modulates OSC A. ENV 2 lets the brightness die faster than the note. LFO 1 adds tremolo at 4.6 Hz.' },
+    { name: 'Bell', preset: 'Crystal Bell', src: '/neuroscillator/audio/char-bell.mp3', text: 'Metallic table without any filter, a sine an octave below, 4.2 second decay, 4 second reverb.' },
+    { name: 'Effect', preset: 'Robot Talk', src: '/neuroscillator/audio/char-effect.mp3', text: 'Vocal table through a band-pass at 1.4 kHz. A sample-and-hold LFO jumps to a new vowel seven times a second.' },
+  ]}
+>
+  Every sound comes straight from the engine. Only its level was changed, by −1.4 to +4.6 dB.
+</Playlist>
+
+## Play it here
+
+The engine is plain C++ without any framework, so it also compiles to WebAssembly. This is the same code as in the plugin, running in your browser. The search is not included.
+
+<BrowserSynth kilobytes={180}>
+  Click the keys, or use A to ; on your computer keyboard. On 30 factory presets and 20 random patches I compared this build with the native one: the median difference is 110 dB below the sound, the largest 27 dB below it, in one Random patch.
+</BrowserSynth>
+
+## Real time
+
+The synth has to answer every 2.9 milliseconds; the search takes about three seconds of heavy work. The claim I wanted to test is that the second never disturbs the first. The search itself is not real time and does not need to be. It runs in the background, and only the chosen patch reaches the knobs.
+
+So I wrote a program that acts like a sound card: it asks the plugin for a block of audio whenever the clock says so, and records what every thread does.
+
+<Timeline>
+  One recorded run on an Apple M2. Chords play from the start; at two seconds the plugin receives the recording from the top of this page. The blue columns are the time each audio block took, the dashed line is the 2.9 ms it was allowed. Drag, or use the arrow keys, to move through it.
+</Timeline>
+
+<p class="caption">In words: before the search, only the audio thread and the window have work. During the 32 steps the search keeps four threads busy, then four more play the sixteen candidates in about a seventh of a second. The audio thread does not notice: its median block took 56 microseconds before the search and 60 during it. It rises to 209 at the end, because the new patch rings longer and holds more voices. That is still 7 % of the budget.</p>
+
+I measured three situations with three block sizes, 62 seconds each. The heavy case holds 16 voices of the most expensive factory preset while searches run back to back.
+
+| | block | budget | median | 99 % | longest | too late |
+| --- | --- | --- | --- | --- | --- | --- |
+| Playing only | 64 | 1,451 | 40 | 141 | 205 | 0 of 42,721 |
+| Playing only | 128 | 2,902 | 68 | 184 | 238 | 0 of 21,360 |
+| Playing only | 256 | 5,805 | 164 | 738 | 848 | 0 of 10,680 |
+| Playing and searching | 64 | 1,451 | 131 | 624 | 906 | 0 of 42,721 |
+| Playing and searching | 128 | 2,902 | 299 | 786 | 946 | 0 of 21,360 |
+| Playing and searching | 256 | 5,805 | 578 | 1,435 | 2,754 | 0 of 10,680 |
+| 16 voices and searching | 64 | 1,451 | 139 | 264 | 424 | 0 of 42,721 |
+| 16 voices and searching | 128 | 2,902 | 284 | 488 | 696 | 0 of 21,360 |
+| 16 voices and searching | 256 | 5,805 | 566 | 1,028 | 1,618 | 0 of 10,680 |
+
+<p class="caption">Time per block in microseconds. Apple M2 (4 fast and 4 efficient cores), macOS 26.5, 44.1 kHz, plugin window drawn 30 times a second, no other heavy program running. This is a test program, not a DAW. A search took 2.9 to 3.2 seconds on average here, and 2.6 seconds (median) when nothing else ran. With the tracing off, the medians at 128 samples were 72 and 232 instead of 68 and 299. The rows with searches also hold more voices (8.7 instead of 4.8 on average), because the found patches ring longer.</p>
+
+What makes this possible is mostly what the audio thread does *not* do: no memory allocation, no locks, no files. A test counts every allocation and fails if there is one. The window gets its data through a lock-free triple buffer, so drawing never makes the sound wait. The search uses half of the processor's cores.
+
+<figure class="nf nf-wide">
+  <video controls preload="none" playsinline poster="/neuroscillator/video/run.webp" width="1240" height="760" src="/neuroscillator/video/run.mp4" aria-label="The plugin window during the recorded run: chords play, the search counts its 32 steps, then the knobs move to the new patch"></video>
+  <figcaption>The plugin window in the same run: every picture was painted by the test program itself while the sound was playing (28 a second on average), then put together with the recorded audio.</figcaption>
+</figure>
+
+## Random instead of a preset list
+
+A preset always returns to the same point. I wanted something that describes a *region* and gives a new sound from it every time. The Random button does that, with five characters.
+
+<RandomSounds>
+  Seeds 1 to 12 in order, the same phrase for every sound of a character. Random and DataGen can be very quiet, so their level was raised by up to 26 dB here.
+</RandomSounds>
+
+The ranges follow the ear. We hear frequency and time in ratios, so cutoff and envelope times are drawn on a logarithmic scale: 100 to 200 Hz is as likely as 1000 to 2000. Levels and percentages are drawn evenly. Detune and resonance follow a bell curve, because their extremes are effects you want rarely.
+
+<Ranges>
+  1000 drawn patches per character, on the scale of the knob. Bass keeps its cutoff between 180 and 2500 Hz and its attack below 12 ms; Pad takes 200 ms to 2 s to open.
+</Ranges>
+
+Modules switch on by chance. If everything were always on, all patches would start to sound alike. A pad gets reverb in 95 % of the draws, a bass gets a second oscillator in 65 %.
+
+**DataGen is the odd one, and on purpose.** It is exactly the distribution the model was trained on: the plugin and the data generator call the same function. It is meant to be balanced, not musical. With it you can hear the world the model knows. It also takes care that no sound has two labels: two LFOs could swap places without changing anything, so the slower one is always LFO 1.
+
+<Intervals>
+  Log-mel distance between pairs of 500 patches per character, all played on C3. White dot: median. Thick bar: middle half. Line: 5 to 95 %.
+</Intervals>
+
+Random and DataGen spread wider than my 30 presets. Bass, Lead and Pad stay closer together, as they should: each is one family of sounds. So the button does not promise a completely different sound each time, but a new one from the family you asked for.
+
+What I hope it changes is how a track begins. Instead of scrolling through the same list as everyone else, draw a bass, a lead and a pad from nothing, keep what surprises you, and edit from there. That is a design goal, not something I have measured. If you like fixed starting points, the 30 factory presets are there too, and anything you draw can be saved.
 
 ## The model
 
-Every frame predictor shares one configurable architecture:
+Different patches can make the same sound, so asking a network for *the* answer is asking the wrong question. It would learn the average of several right answers, and that is usually a wrong one. Flow matching learns the whole distribution instead: start from noise, and move it step by step towards patches that fit the sound.
 
-- the target and "cheat sheet" mel-spectrograms are stacked and passed through a **CNN** (three Conv → BatchNorm → ReLU → MaxPool blocks);
-- a **pooling** stage summarizes them, either across frequency or as statistics;
-- an optional **GRU** adds a view of how the sound evolves over time;
-- the earlier frames' parameters are added through a **conditioning projection**;
-- a **fusion layer** combines everything and feeds two kinds of output heads: a **continuous head** (sigmoid regression) for knobs like cutoff or attack time, and **categorical heads** (one per choice, trained with cross-entropy) for things like waveform or filter type.
+<Pipeline />
 
-![Diagram of a frame predictor: the target sound and the cheat sheet go through a CNN encoder, pooling and an optional GRU; earlier parameters go through a conditioning projection; both meet in a fusion layer that feeds the continuous-value and categorical-choice outputs](./neuroscillator/model.svg)
+1. The sound becomes a **log-mel spectrogram**: 128 bands, 4 seconds, 44.1 kHz.
+2. A **transformer encoder** reads it in 16 × 16 patches, together with the detected note.
+3. A **flow matching decoder** holds every parameter as its own token. In 32 steps it turns noise into 16 candidate patches. Each step runs twice, with and without the sound, and exaggerates the difference by a factor of 2 (classifier-free guidance).
+4. The **real engine plays all 16**, and the one whose spectrogram is nearest to the target wins.
 
-<p class="caption">How each frame predictor works. An alternative architecture can be swapped in with a one-line config change for comparison.</p>
+<Flow>
+  A real search for the recording at the top of this page. Each row is one knob, left is its minimum and right its maximum. Where the dots gather, the model is sure. Where they stay spread out, the sound does not reveal the value, or the knob makes no difference to it.
+</Flow>
 
-## Data generation
+The model has 14.5 million weights, and it ships inside the plugin as four ONNX files (60 MB) with ONNX Runtime. The spectrogram is part of those files, so the C++ side never computes its own version of it. On 100 test sounds the plugin chose the same candidate as the Python code every single time.
 
-Training data comes from **DataGenerator**, a JUCE/C++ app that plays the synthesizer with randomized parameters and saves, for each sample:
+## Data and training
 
-- the full audio,
-- a separate render after every active frame (the "cheat sheets"),
-- a labeled CSV row with all 70 parameters, the on/off flags and the LFO count.
+Because I own the synth, labelled data is free. A headless program draws a DataGen patch, a note (C1 to C6) and a length (0.2 to 3 s), plays four seconds and stores the sound with its labels. Silent clips and fundamentals below 30 Hz are rejected. A seed reproduces a whole set.
 
-It has a desktop interface for choosing ranges, sampling profiles and which frame renders to save, and a **headless command-line version** for producing large datasets (25,000+ samples) on rented cloud GPUs such as RunPod and Vast.ai.
+<Training>
+  300,000 clips, 140,000 steps with batches of 128. The validation loss is lowest at step 86,000 and rises after that, while the training loss keeps falling. I use the weights from step 86,000.
+</Training>
 
-![The DataGenerator app: per-parameter sampling ranges for the synthesizer on the left, a checklist of frame outputs to save on the right](./neuroscillator/datagenerator.png)
+Training took 110 minutes on one rented RTX 3090. Data, both models and all measurements together took about five hours and 2.60 dollars.
 
-<p class="caption">DataGenerator: sampling settings per parameter and per-frame audio outputs.</p>
+<details class="nf-more">
+<summary>How to repeat it</summary>
 
-## Pipeline
+The repository has the generator, the training code and the results with their configuration. On a machine with a 24 GB GPU:
 
-The whole workflow is a **config-driven** Python/PyTorch pipeline: mel-spectrogram feature extraction (128 mel bands), dataset loading, Door and frame training, per-frame evaluation, and ONNX export. The synthesizer and its frames are described in a single YAML config, so a new synth version needs **zero code changes**, only a new config file.
+```bash
+bash ml/runpod.sh setup
+CLIPS=300000 bash ml/runpod.sh all steps=140000
+```
 
-## Real-time inference
+`ml/README.md` explains the options, and `ml/results/300k/` holds the loss curves and scores behind the numbers on this page.
 
-Trained models are exported to **ONNX** and run inside the plugin through ONNX Runtime, so a sound designer can drop in a target sound and get a playable patch back, directly in their DAW.
+</details>
 
-## Validation
+## Comparison
 
-The system is tested at four levels, following IEEE 829: unit tests for each component, integration tests of the data → training → checkpoint chain, end-to-end system runs (generate, train, evaluate, export), and acceptance tests on a full 25,000+ sample dataset. The acceptance targets are:
+1000 test clips from the same distribution, never seen in training. I compared the flow model with a plain regression model that shares its encoder, and with baselines that need no model at all.
 
-- **Continuous parameters:** mean squared error below 0.05
-- **Categorical parameters** (waveform, filter type, LFO shape…): accuracy above 75%
-- **Door classifier:** F1 above 0.80 for every on/off flag, and above 70% accuracy for the LFO count
-- **ONNX export:** predictions identical to PyTorch (max difference below 1e-5)
+| | log-mel dB | median | spectral | silent |
+| --- | --- | --- | --- | --- |
+| True label, other noise seed (floor) | 0.28 | 0.00 | 0.131 | 0 |
+| **Nearest training clip** | **4.65** | 4.27 | 1.523 | 0 |
+| **Flow, best of 16** | 4.75 | **3.98** | **1.436** | 15 |
+| Flow, best of 16, heard pitch | 4.73 | 3.99 | 1.428 | 22 |
+| Regression, one answer | 5.90 | 5.03 | 1.541 | 11 |
+| Regression, heard pitch | 5.83 | 4.91 | 1.528 | 10 |
+| Flow, one answer | 7.07 | 5.67 | 1.690 | 34 |
+| Flow, one answer, heard pitch | 6.76 | 5.64 | 1.655 | 29 |
+| Average patch | 18.86 | 19.08 | 3.345 | 0 |
+| Random patch | 21.44 | 20.50 | 3.309 | 16 |
 
-## Sound examples
+<p class="caption">Lower is better. “Spectral” is a multi-resolution spectral distance. “Silent” counts predictions that make no sound. “Heard pitch” gives the model the note one actually hears instead of the note that was played.</p>
 
-{/* TODO: add the audio files to public/audio/synth/ (see README) */}
+Two things in this table are worth saying out loud:
 
-<AudioCompare
-  title="Example 1"
-  target="/audio/synth/example-1-target.wav"
-  reconstructed="/audio/synth/example-1-reconstructed.wav"
-/>
+- **Looking up the nearest of 300,000 training clips is as good on average**: 4.65 dB against 4.75. The flow model is ahead in the median and in the spectral distance. The lookup would need the whole training set next to the plugin; the model needs 60 MB. But it does not win clearly yet, and I have not tested whether a gap of 0.1 dB means anything.
+- **For a single answer, regression is better.** The flow model wins by proposing sixteen and letting the engine choose. That only works because the synth is fast enough to play sixteen candidates in about 0.13 seconds.
 
-<AudioCompare
-  title="Example 2"
-  target="/audio/synth/example-2-target.wav"
-  reconstructed="/audio/synth/example-2-reconstructed.wav"
-/>
+That choice costs time: on the rented machine's CPU the regression answered in 0.3 seconds, the flow model with sixteen candidates in 14.4. In the plugin on my Mac the whole search takes 2.6.
+
+More data helped: with 2000 training clips the flow model reached 7.14 dB (on 200 other test clips), with 300,000 it reached 4.75.
+
+<Parameters>
+  Flow, best of 16, on 1000 test clips. Only clips where the parameter can be heard are counted. R² of 1 is perfect; 0 is as good as always saying the average; below 0 is worse than that, and drawn as an empty bar.
+</Parameters>
+
+Attack, length, reverb and which modules are on come out well. The coarse tuning of the oscillators and the details of the second oscillator, the second LFO and ENV 2 mostly do not. A low score there does not always mean a bad sound: another setting may sound the same.
+
+## From V1 to V4
+
+This began as my graduation project (BLM 4061–4062) in Computer Engineering at Ankara University, supervised by Prof. Dr. Şahin Emrah, and reached its third version there. V3 worked end to end: engine, data, thirteen networks, plugin. And it did not do its job. A patch it found was only a little nearer than a random one.
+
+Before writing anything new I measured why. The causes were not where I had been looking, in the network:
+
+<div class="nf-text">
+
+| What was wrong in V3 | What V4 does |
+| --- | --- |
+| **The plugin showed the model the wrong sound.** One line put zeros between the samples before the FFT, so every sound looked an octave lower than it was. | The spectrogram lives inside the exported model. There is no second version of it to get wrong. |
+| **Some knobs could not be told apart.** The oscillators were mixed before their levels were applied, so A = 0.9, B = 0.3 sounded identical to the reverse. | Every oscillator has its own level. I measured that each of the 47 parameters can be heard and that no two do the same job. |
+| **The LFO data could not be learned.** 76 % of the active LFOs were slower than 0.1 Hz, in clips of 0.7 seconds. | An LFO turns at least once in a four-second clip, and its label always sits in the same slot. |
+| **The test did not test the real situation.** The network was scored with hints that no real recording has: renders of each stage and the correct earlier answers. | The score is the sound. The model gets only audio, the engine plays its answer, and the distance is measured. |
+| **Notes got lost in chords**, velocity did nothing, and there was no pedal. | New voice handling, written against tests. |
+
+</div>
+
+<p class="caption">V3 and V4 have different engines and different test sets, so I do not put their distances side by side.</p>
+
+I rewrote it from an empty engine between 25 and 27 December 2026: engine, plugin, generator, training and search. What I took from V3 is that the pipeline between the parts is where the errors hide, so in V4 the parts share their code and tests compare them with each other.
+
+## Limits and what is next
+
+**What it cannot do.** It matches one note of one sound. Chords, phrases and drums with a room around them are outside of what it learned. It hears 4 seconds at most. Voices are its weakest family. For sounds of its own synth it is only on par with a lookup. The Windows and Linux builds are tested by machines, not yet by hand in a DAW.
+
+**What I plan next.** None of this exists yet:
+
+- **An agent in the loop.** Describe a sound in words, let an agent ask for patches, listen to them and correct them, inside a music workflow.
+- **Robustness on real recordings**: noise, room and effects in the training data, and better pitch detection.
+- **A faster search** with fewer steps.
+- **From stem to patch**: pull a sound out of a mix and rebuild it as something you can play.
+
+## Download
+
+<div class="nf-text">
+
+| | formats | tested |
+| --- | --- | --- |
+| [macOS (Apple silicon)](https://github.com/furkan-ersoz/Neural-Methods-for-Audio-Synthesis-Parameter-Modeling/releases/latest/download/Neuroscillator-macOS-arm64.zip) | AU, VST3, standalone | on my Mac, plus AU and VST3 validators |
+| [Windows (64-bit)](https://github.com/furkan-ersoz/Neural-Methods-for-Audio-Synthesis-Parameter-Modeling/releases/latest/download/Neuroscillator-Windows-x64.zip) | VST3, standalone | by automatic tests and a VST3 validator, not yet in a DAW |
+| [Linux (64-bit)](https://github.com/furkan-ersoz/Neural-Methods-for-Audio-Synthesis-Parameter-Modeling/releases/latest/download/Neuroscillator-Linux-x64.zip) | VST3, standalone | by automatic tests and a VST3 validator, not yet in a DAW |
+
+</div>
+
+<p class="caption">Free for personal, non-commercial use. The files are not notarised by Apple or signed for Windows; INSTALL.txt in each package has the steps for the first start. In your DAW it is called SynthV4.</p>
+
+The [code](https://github.com/furkan-ersoz/Neural-Methods-for-Audio-Synthesis-Parameter-Modeling) is public to read and build. All rights reserved: commercial use, redistribution and training on the code or the model require written permission. The method and all results are also in a [short technical report (PDF)](/neuroscillator/neuroscillator-v4-report.pdf).
+
+## References
+
+- Hayes, Saitis, Fazekas: [Audio synthesizer inversion in symmetric parameter spaces with approximately equivariant flow matching](https://arxiv.org/abs/2506.07199), 2025. The idea to solve this problem with flow matching.
+- Lipman, Chen, Ben-Hamu, Nickel, Le: [Flow Matching for Generative Modeling](https://arxiv.org/abs/2210.02747), 2022.
+- Ho, Salimans: [Classifier-Free Diffusion Guidance](https://arxiv.org/abs/2207.12598), 2022.
+- Peebles, Xie: [Scalable Diffusion Models with Transformers](https://arxiv.org/abs/2212.09748), 2022. How time enters the decoder (AdaLN-Zero).
+- Gong, Chung, Glass: [AST: Audio Spectrogram Transformer](https://arxiv.org/abs/2104.01778), 2021.
+- NSynth dataset, Google Magenta, [CC BY 4.0](https://magenta.tensorflow.org/datasets/nsynth).
+
+<details class="nf-more">
+<summary>Sound credits</summary>
+
+- [107 jingle bells](https://freesound.org/people/josefpres/sounds/888506/) by josefpres, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- [Level Clear 2](https://freesound.org/people/CAT-FOX_ALEX/sounds/888523/) by CAT-FOX_ALEX, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- [Cricket 1.wav](https://freesound.org/people/deleted_user_2104797/sounds/164482/) by deleted_user_2104797, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- [Glass Break](https://freesound.org/people/unfa/sounds/221528/) by unfa, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- [powerbelch2.wav](https://freesound.org/people/plingativator/sounds/101166/) by plingativator, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- [F# phrase on Native American Flute](https://freesound.org/people/skylarjulian/sounds/558999/) by skylarjulian, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
+- [KICK 9 C.wav](https://freesound.org/people/music128bar/sounds/678632/) by Music128bar, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- [Jumpscare (Harrowing)](https://freesound.org/people/SilverIllusionist/sounds/887846/) by SilverIllusionist, [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) (measured, not played here)
+
+For all of them: first four seconds, mono, level changed; the “result” is my synth's imitation. All other sounds on this page were made by the synth itself. My own Freesound page: [furkanersoz](https://freesound.org/people/furkanersoz/).
+
+</details>

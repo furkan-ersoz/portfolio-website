@@ -1,0 +1,100 @@
+---
+// The Random button of the plugin, with its first twelve seeds per character.
+import './nf.css';
+import data from '../../data/neuroscillator/random.json';
+import { withBase } from '../../lib/url';
+const CHARACTERS = [
+  { id: 'random', name: 'Random', text: 'Every knob anywhere in its range. The widest and the least predictable.' },
+  { id: 'datagen', name: 'DataGen', text: 'The distribution the model was trained on. This is the world the search knows.' },
+  { id: 'bass', name: 'Bass', text: 'Short attacks, a filter below 2.5 kHz, often a second oscillator an octave down.' },
+  { id: 'lead', name: 'Lead', text: 'Open filter, long sustain, unison, sync, a little vibrato and delay.' },
+  { id: 'pad', name: 'Pad', text: 'Slow attacks, detuned pairs, slow movement, reverb almost always.' },
+];
+const patches = data.patches as Record<string, (string | null)[]>;
+---
+
+<figure class="nf rnd">
+  <p class="nf-title">Draw a sound</p>
+  <div class="nf-row" role="group" aria-label="Character">
+    {
+      CHARACTERS.map((c, i) => (
+        <button type="button" data-character={c.id} data-text={c.text} aria-pressed={i === 2 ? 'true' : 'false'}>
+          {c.name}
+        </button>
+      ))
+    }
+  </div>
+  <p class="r-about">{CHARACTERS[2].text}</p>
+  <div class="nf-row">
+    <button type="button" class="nf-play" data-next>▶ Draw one</button>
+    <button type="button" data-again disabled>Play again</button>
+    <span class="r-seed" aria-live="polite">Seed –</span>
+  </div>
+  <p class="r-patch" aria-live="polite">Twelve sounds per character, seeds 1 to 12 in order. None was replaced.</p>
+  <p class="nf-status" role="status"></p>
+  <figcaption><slot /></figcaption>
+  <script type="application/json" set:html={JSON.stringify({ base: withBase('/neuroscillator/audio/rnd-'), patches, gain: data.gain }).replace(/</g, '\\u003c')} />
+</figure>
+
+<script>
+  import { play, type Playing } from '../../scripts/sample-player';
+  function setup(fig: HTMLElement) {
+    fig.dataset.ready = '';
+    const { base, patches, gain } = JSON.parse(fig.querySelector('script[type="application/json"]')!.textContent!) as { base: string; patches: Record<string, (string | null)[]>; gain: Record<string, number> };
+    const $ = <T extends HTMLElement = HTMLElement>(q: string) => fig.querySelector<T>(q)!;
+    const next = $('[data-next]');
+    const again = $<HTMLButtonElement>('[data-again]');
+    const status = $('.nf-status');
+    let character = 'bass';
+    const seeds: Record<string, number> = {};
+    let playing: Playing | null = null;
+    function sound() {
+      const seed = seeds[character];
+      const file = `rnd-${character}-${String(seed).padStart(2, '0')}`;
+      const g = gain[file];
+      $('.r-seed').textContent = `Seed ${seed} of 12`;
+      $('.r-patch').textContent = `${patches[character][seed - 1]}. Level changed by ${g > 0 ? '+' : ''}${g.toFixed(1)} dB for this page.`;
+      status.textContent = '';
+      again.disabled = false;
+      playing?.stop();
+      const mine = play([`${base}${file.slice(4)}.mp3`], {
+        onError: (m) => (status.textContent = m),
+        onEnd: () => {
+          if (playing === mine) playing = null;
+        },
+      });
+      playing = mine;
+    }
+    next.addEventListener('click', () => {
+      seeds[character] = ((seeds[character] ?? 0) % 12) + 1;
+      next.textContent = '▶ One more';
+      sound();
+    });
+    again.addEventListener('click', sound);
+    fig.querySelectorAll<HTMLElement>('[data-character]').forEach((b) =>
+      b.addEventListener('click', () => {
+        character = b.dataset.character!;
+        fig.querySelectorAll('[data-character]').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+        $('.r-about').textContent = b.dataset.text!;
+        next.click();
+      }),
+    );
+  }
+  document.addEventListener('astro:page-load', () => document.querySelectorAll<HTMLElement>('.rnd:not([data-ready])').forEach(setup));
+</script>
+
+<style>
+  .r-about {
+    margin: 0.75rem 0 !important;
+    min-height: 1.5em;
+  }
+  .r-seed {
+    font-variant-numeric: tabular-nums;
+  }
+  .r-patch {
+    margin-top: 0.75rem !important;
+    min-height: 3em;
+    font-size: 0.85rem;
+    color: var(--c-ink-2);
+  }
+</style>

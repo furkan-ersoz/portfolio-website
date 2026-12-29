@@ -289,3 +289,14 @@ export function playTones(
   (window as any).__lastToneSchedule = schedule; // handy for checking exact timings in the console
   return { stop, schedule };
 }
+
+/**
+ * For figures that play recordings (src/scripts/sample-player.ts): the shared AudioContext without the limiter above, and
+ * a turn-taking hook, so that a recording and a test tone never sound together. Call inside a click or key press.
+ */
+export const openAudio = (): AudioContext | null => getOutput()?.ctx ?? null;
+export const volumeNow = volume;
+export function takeTurn(stop: () => void) {
+  if (stopCurrent !== stop) stopCurrent?.();
+  stopCurrent = stop;
+}

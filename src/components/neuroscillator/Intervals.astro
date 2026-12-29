@@ -1,0 +1,37 @@
+---
+// How far apart two patches of the same source are: median, middle half and 5 to 95 %.
+import './nf.css';
+import data from '../../data/neuroscillator/random.json';
+const NAMES: [string, string][] = [['factory', '30 factory presets'], ['random', 'Random'], ['datagen', 'DataGen'], ['pad', 'Pad'], ['lead', 'Lead'], ['bass', 'Bass']];
+const d = data.diversity as Record<string, any>;
+const W = 580, L = 128, R = 16, ROW = 30, H = NAMES.length * ROW + 34;
+const x = (v: number) => L + ((W - L - R) * v) / 40;
+---
+
+<figure class="nf">
+  <p class="nf-title">Distance between two patches of the same source</p>
+  <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={NAMES.map(([k, n]) => `${n}: median ${d[k].p50.toFixed(1)} dB`).join('; ')}>
+    {[0, 10, 20, 30, 40].map((v) => (
+      <g>
+        <line x1={x(v)} x2={x(v)} y1="4" y2={H - 26} stroke="rgba(255,255,255,0.1)" />
+        <text x={x(v)} y={H - 8} text-anchor="middle" font-size="12">{v}{v === 40 ? ' dB' : ''}</text>
+      </g>
+    ))}
+    {
+      NAMES.map(([k, n], i) => {
+        const y = 4 + i * ROW + ROW / 2;
+        return (
+          <g>
+            <title>{`${n}: median ${d[k].p50.toFixed(1)} dB, 5 to 95 %: ${d[k].p5.toFixed(1)} to ${d[k].p95.toFixed(1)} dB`}</title>
+            <text x={L - 10} y={y + 4} text-anchor="end" font-size="12.5" style="fill:#f2f2f2">{n}</text>
+            <line x1={x(d[k].p5)} x2={x(d[k].p95)} y1={y} y2={y} stroke="#3987e5" stroke-width="2" />
+            <rect x={x(d[k].p25)} y={y - 5} width={x(d[k].p75) - x(d[k].p25)} height="10" fill="#3987e5" />
+            <circle cx={x(d[k].p50)} cy={y} r="5" fill="#ffffff" stroke="#111111" stroke-width="2" />
+            <text x={x(d[k].p95) + 8} y={y + 4} font-size="11.5">{d[k].p50.toFixed(1)}</text>
+          </g>
+        );
+      })
+    }
+  </svg>
+  <figcaption><slot /></figcaption>
+</figure>

@@ -1,0 +1,155 @@
+---
+// One patch, module by module, on top of the synth's signal flow. All six versions run together, so a step changes the
+// sound at the same moment of the phrase.
+import './nf.css';
+import { withBase } from '../../lib/url';
+const STEPS = [
+  { name: 'OSC A', text: 'Basic table halfway between its waves, 14 cents of unison, no filter. The volume envelope only opens and closes.' },
+  { name: 'OSC B', text: 'PWM table, one octave below, 4 cents sharp and 4 dB quieter.' },
+  { name: 'Filter', text: '24 dB low-pass at 620 Hz with 38 % resonance and 4 dB of drive; higher notes open it by 40 %.' },
+  { name: 'Envelopes', text: 'ENV 1 turns the steady tone into a pluck: 520 ms decay to 18 %. ENV 2 opens the cutoff and closes it again in 300 ms.' },
+  { name: 'LFOs', text: 'LFO 1 moves the cutoff once in 2.4 seconds. LFO 2 sweeps the position of OSC A 5.2 times a second.' },
+  { name: 'Effects', text: 'Delay at 375 ms with 42 % feedback, then a 2.6 second reverb.' },
+];
+const BOX = [
+  { x: 8, y: 14, w: 92, t: 'OSC A', s: 0 },
+  { x: 8, y: 62, w: 92, t: 'OSC B', s: 1 },
+  { x: 8, y: 110, w: 92, t: 'Noise', s: 9 },
+  { x: 156, y: 62, w: 84, t: 'Filter', s: 2 },
+  { x: 268, y: 62, w: 84, t: 'Volume', s: 0 },
+  { x: 380, y: 62, w: 84, t: 'Delay', s: 5 },
+  { x: 492, y: 62, w: 84, t: 'Reverb', s: 5 },
+  { x: 268, y: 138, w: 84, t: 'ENV 1', s: 3 },
+  { x: 156, y: 138, w: 84, t: 'ENV 2', s: 3 },
+  { x: 380, y: 138, w: 84, t: 'LFO 1, 2', s: 4 },
+];
+const WIRE = [
+  { d: 'M100 32 H128 V80 H156', s: 0 },
+  { d: 'M100 80 H156', s: 1 },
+  { d: 'M100 128 H128 V80', s: 9 },
+  { d: 'M240 80 H268', s: 0 },
+  { d: 'M352 80 H380', s: 0 },
+  { d: 'M464 80 H492', s: 0 },
+  { d: 'M576 80 H604', s: 0 },
+];
+const MOD = [
+  { d: 'M310 138 V98', s: 3 },
+  { d: 'M198 138 V98', s: 3 },
+  { d: 'M422 174 V188 H54 V152 M224 188 V174', s: 4, hide: true },
+];
+---
+
+<figure class="nf layers">
+  <p class="nf-title">Building one sound, step by step</p>
+  <svg viewBox="0 0 612 184" role="img" aria-label="Signal flow: OSC A, OSC B and noise are mixed, then filter, volume, delay and reverb. ENV 1 shapes the volume; ENV 2 and the two LFOs each move one chosen target.">
+    <defs>
+      <marker id="nf-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8z" fill="context-stroke"></path></marker>
+    </defs>
+    {WIRE.map((w) => <path class="wire" data-s={w.s} d={w.d} marker-end="url(#nf-arrow)" />)}
+    {MOD.filter((m) => !m.hide).map((m) => <path class="wire mod" data-s={m.s} d={m.d} marker-end="url(#nf-arrow)" />)}
+    <path class="wire mod" data-s="4" d="M380 148 H366 V122 H226 V98" marker-end="url(#nf-arrow)"></path>
+    {
+      BOX.map((b) => (
+        <g class="box" data-s={b.s}>
+          <rect x={b.x} y={b.y} width={b.w} height="36" />
+          <text x={b.x + b.w / 2} y={b.y + 23} text-anchor="middle" font-size="14">
+            {b.t}
+          </text>
+        </g>
+      ))
+    }
+  </svg>
+  <div class="nf-row y-steps" role="group" aria-label="Steps">
+    {
+      STEPS.map((s, i) => (
+        <button type="button" data-step={i} data-src={withBase(`/neuroscillator/audio/layer-${i}.mp3`)} data-text={s.text} aria-pressed={i === 0 ? 'true' : 'false'}>
+          {i > 0 && '+ '}
+          {s.name}
+        </button>
+      ))
+    }
+  </div>
+  <p class="y-text" aria-live="polite">{STEPS[0].text}</p>
+  <div class="nf-row"><button type="button" class="nf-play" data-play>▶ Play</button></div>
+  <p class="nf-status" role="status"></p>
+  <figcaption><slot /></figcaption>
+</figure>
+
+<script>
+  import { play, type Playing } from '../../scripts/sample-player';
+  function setup(fig: HTMLElement) {
+    fig.dataset.ready = '';
+    const steps = [...fig.querySelectorAll<HTMLButtonElement>('[data-step]')];
+    const button = fig.querySelector<HTMLButtonElement>('[data-play]')!;
+    const status = fig.querySelector<HTMLElement>('.nf-status')!;
+    const text = fig.querySelector<HTMLElement>('.y-text')!;
+    let step = 0;
+    let playing: Playing | null = null;
+    function show() {
+      steps.forEach((b, i) => b.setAttribute('aria-pressed', String(i === step)));
+      text.textContent = steps[step].dataset.text!;
+      fig.querySelectorAll<SVGElement>('svg [data-s]').forEach((e) => e.toggleAttribute('data-on', Number(e.dataset.s) <= step));
+    }
+    button.addEventListener('click', () => {
+      if (playing) return playing.stop();
+      status.textContent = '';
+      button.textContent = '… Loading';
+      playing = play(steps.map((b) => b.dataset.src!), {
+        selected: step,
+        loop: true,
+        onStart: () => (button.textContent = '■ Stop'),
+        onError: (m) => (status.textContent = m),
+        onEnd: () => {
+          playing = null;
+          button.textContent = '▶ Play';
+        },
+      });
+      if (!playing) button.textContent = '▶ Play';
+    });
+    steps.forEach((b, i) =>
+      b.addEventListener('click', () => {
+        step = i;
+        show();
+        if (playing) playing.select(step);
+        else button.click();
+      }),
+    );
+    show();
+  }
+  document.addEventListener('astro:page-load', () => document.querySelectorAll<HTMLElement>('.layers:not([data-ready])').forEach(setup));
+</script>
+
+<style>
+  .layers svg {
+    margin-bottom: 0.9rem;
+  }
+  .layers rect {
+    fill: transparent;
+    stroke: rgba(255, 255, 255, 0.22);
+  }
+  .layers .box text {
+    fill: #8a8a8a;
+  }
+  .layers .box[data-on] rect {
+    fill: rgba(57, 135, 229, 0.28);
+    stroke: var(--c-blue);
+  }
+  .layers .box[data-on] text {
+    fill: var(--c-ink);
+  }
+  .layers .wire {
+    fill: none;
+    stroke: rgba(255, 255, 255, 0.22);
+    stroke-width: 1.5;
+  }
+  .layers .wire[data-on] {
+    stroke: var(--c-blue);
+  }
+  .layers .mod {
+    stroke-dasharray: 3 3;
+  }
+  .y-text {
+    margin: 0.75rem 0 !important;
+    min-height: 3em;
+  }
+</style>

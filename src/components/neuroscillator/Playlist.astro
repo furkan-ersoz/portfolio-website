@@ -1,0 +1,106 @@
+---
+// A list of named sounds, each with a line about how it is made. Used for the seven characters.
+import './nf.css';
+import { withBase } from '../../lib/url';
+interface Props {
+  title: string;
+  items: { name: string; preset: string; src: string; text: string }[];
+}
+const { title, items } = Astro.props;
+---
+
+<figure class="nf playlist">
+  <p class="nf-title">{title}</p>
+  <ul>
+    {
+      items.map((i) => (
+        <li>
+          <button type="button" data-src={withBase(i.src)} aria-label={`Play ${i.name}: ${i.preset}`}>
+            <span aria-hidden="true">▶</span>
+          </button>
+          <div>
+            <p>
+              <strong>{i.name}</strong> <span class="p-preset">{i.preset}</span>
+            </p>
+            <p class="p-text">{i.text}</p>
+            <div class="p-bar" aria-hidden="true"><i /></div>
+          </div>
+        </li>
+      ))
+    }
+  </ul>
+  <p class="nf-status" role="status"></p>
+  <figcaption><slot /></figcaption>
+</figure>
+
+<script>
+  import { play, type Playing } from '../../scripts/sample-player';
+  function setup(fig: HTMLElement) {
+    fig.dataset.ready = '';
+    const status = fig.querySelector<HTMLElement>('.nf-status')!;
+    let current: { button: HTMLElement; playing: Playing } | null = null;
+    fig.querySelectorAll<HTMLButtonElement>('button[data-src]').forEach((button) => {
+      const icon = button.querySelector('span')!;
+      const bar = button.parentElement!.querySelector<HTMLElement>('.p-bar i')!;
+      button.addEventListener('click', () => {
+        status.textContent = '';
+        if (current?.button === button) return current.playing.stop();
+        const playing = play([button.dataset.src!], {
+          onStart: () => (icon.textContent = '■'),
+          onTime: (t, n) => (bar.style.width = `${(100 * t) / n}%`),
+          onError: (m) => (status.textContent = m),
+          onEnd: () => {
+            icon.textContent = '▶';
+            bar.style.width = '0';
+            button.removeAttribute('data-playing');
+            if (current?.button === button) current = null;
+          },
+        });
+        if (!playing) return;
+        icon.textContent = '…';
+        button.setAttribute('data-playing', '');
+        current = { button, playing };
+      });
+    });
+  }
+  document.addEventListener('astro:page-load', () => document.querySelectorAll<HTMLElement>('.playlist:not([data-ready])').forEach(setup));
+</script>
+
+<style>
+  .playlist ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: 0.75rem;
+  }
+  .playlist li {
+    display: grid;
+    grid-template-columns: 2.75rem 1fr;
+    gap: 0.75rem;
+    margin: 0;
+    align-items: start;
+  }
+  .playlist button {
+    padding: 0;
+    width: 2.75rem;
+  }
+  .p-preset {
+    color: var(--c-ink-2);
+  }
+  .p-text {
+    font-size: 0.82rem;
+    color: var(--c-ink-2);
+  }
+  .p-bar {
+    height: 2px;
+    margin-top: 0.3rem;
+    background: var(--c-line);
+  }
+  .p-bar i {
+    display: block;
+    width: 0;
+    height: 100%;
+    background: var(--c-blue);
+  }
+</style>
